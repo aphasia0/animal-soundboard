@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
   import { triggerVibration } from './audioUtils.js';
+  import { tap } from './tapAction.js';
   import {
     STEPS,
     TEMPOS,
@@ -166,7 +167,7 @@
         <span aria-hidden="true">🎺</span> La Banda
       </h1>
 
-      <button class="clear-button" on:click={clearAll} title="Cancella tutto" aria-label="Cancella tutto">
+      <button class="clear-button" use:tap={clearAll} title="Cancella tutto" aria-label="Cancella tutto">
         <span aria-hidden="true">🧹</span>
       </button>
     </header>
@@ -186,7 +187,7 @@
             <span class="lane-name" aria-hidden="true">{track.name}</span>
             <button
               class="mute-button"
-              on:click={() => toggleMute(track.id)}
+              use:tap={() => toggleMute(track.id)}
               aria-pressed={muted[track.id]}
               aria-label={`Silenzia ${track.name}`}
               title={`Silenzia ${track.name}`}
@@ -205,7 +206,7 @@
                 aria-label={`${track.name}, passo ${step + 1}`}
                 data-track={track.id}
                 data-step={step}
-                on:click={() => toggleCell(track.id, step)}
+                use:tap={() => toggleCell(track.id, step)}
               >
                 <span class="dot" aria-hidden="true"></span>
               </button>
@@ -218,7 +219,7 @@
     <div class="transport">
       <button
         class="shuffle-button"
-        on:click={shuffle}
+        use:tap={shuffle}
         title="Mescola la griglia"
         aria-label="Mescola la griglia"
       >
@@ -228,7 +229,7 @@
       <button
         class="play-button"
         class:play-active={playing}
-        on:click={togglePlay}
+        use:tap={togglePlay}
         aria-pressed={playing}
         aria-label={playing ? 'Ferma la banda' : 'Suona la banda'}
       >
@@ -240,7 +241,7 @@
           <button
             class="tempo-button"
             class:tempo-active={tempo === option.id}
-            on:click={() => selectTempo(option.id)}
+            use:tap={() => selectTempo(option.id)}
             aria-pressed={tempo === option.id}
           >
             {option.label}
@@ -254,22 +255,25 @@
 <style>
   main {
     width: 100%;
-    min-height: 100vh;
-    min-height: 100dvh;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
     background: #667eea;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     display: flex;
     justify-content: center;
-    align-items: center;
+    align-items: stretch;
   }
 
   .band {
     width: 100%;
-    max-width: 1080px;
-    padding: 1.25rem 1.5rem 2.5rem;
+    max-width: none;
+    flex: 1;
+    min-height: 0;
+    padding: clamp(0.5rem, 1.6vh, 1.5rem) clamp(0.6rem, 2vw, 2rem) clamp(0.6rem, 2vh, 2rem);
     display: flex;
     flex-direction: column;
-    gap: 1rem;
+    gap: clamp(0.4rem, 1.2vh, 1rem);
     box-sizing: border-box;
   }
 
@@ -316,39 +320,43 @@
   .title {
     margin: 0;
     color: white;
-    font-size: clamp(1.5rem, 2.6vw, 2.2rem);
+    font-size: clamp(1.2rem, 3.2vh, 2.2rem);
     font-weight: 700;
     text-align: center;
     text-shadow: 2px 2px 8px rgba(0, 0, 0, 0.3);
   }
 
   .hint {
-    margin: -0.35rem 0 0;
+    margin: -0.2rem 0 0;
     text-align: center;
     color: rgba(255, 255, 255, 0.78);
-    font-size: 0.95rem;
+    font-size: clamp(0.68rem, 1.5vh, 0.95rem);
     font-weight: 500;
   }
 
   .board {
+    flex: 1;
+    min-height: 0;
     background: rgba(255, 255, 255, 0.16);
     border: 1px solid rgba(255, 255, 255, 0.22);
-    border-radius: 28px;
-    padding: 0.9rem;
+    border-radius: clamp(16px, 2.6vh, 28px);
+    padding: clamp(0.35rem, 1vh, 0.9rem);
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    gap: clamp(0.25rem, 0.9vh, 0.6rem);
     backdrop-filter: blur(10px);
   }
 
   .lane {
+    flex: 1;
+    min-height: 0;
     display: grid;
-    grid-template-columns: minmax(5.5rem, 8.5rem) minmax(0, 1fr);
-    align-items: center;
-    gap: 0.75rem;
+    grid-template-columns: clamp(3.2rem, 12vw, 8.5rem) minmax(0, 1fr);
+    align-items: stretch;
+    gap: clamp(0.3rem, 1vw, 0.75rem);
     background: rgba(255, 255, 255, 0.92);
-    border-radius: 18px;
-    padding: 0.5rem 0.6rem;
+    border-radius: clamp(12px, 2vh, 18px);
+    padding: clamp(0.2rem, 0.8vh, 0.6rem);
     box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
     transition: opacity 0.2s, transform 0.2s;
   }
@@ -368,21 +376,23 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     gap: 0.1rem;
+    min-height: 0;
   }
 
   .lane-emoji {
-    font-size: 1.7rem;
+    font-size: clamp(1rem, 2.6vh, 1.7rem);
     line-height: 1;
   }
 
   .mute-button {
     border: none;
     background: rgba(102, 126, 234, 0.1);
-    font-size: 0.8rem;
+    font-size: clamp(0.55rem, 1.1vh, 0.8rem);
     line-height: 1;
-    width: 2.2rem;
-    height: 1.6rem;
+    width: clamp(1.5rem, 3.2vh, 2.2rem);
+    height: clamp(1.1rem, 2.4vh, 1.6rem);
     border-radius: 999px;
     cursor: pointer;
     display: flex;
@@ -407,23 +417,28 @@
   }
 
   .lane-name {
-    font-size: 0.8rem;
+    font-size: clamp(0.6rem, 1.25vh, 0.8rem);
     font-weight: 700;
     color: #475569;
     letter-spacing: 0.01em;
+    line-height: 1;
   }
 
   .steps {
+    height: 100%;
+    min-height: 0;
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 0.45rem;
+    grid-template-rows: minmax(0, 1fr);
+    gap: clamp(0.2rem, 0.6vw, 0.45rem);
   }
 
   .step {
     position: relative;
-    height: clamp(2.8rem, 5vw, 4.2rem);
+    height: 100%;
+    min-height: 0;
     border: 2px dashed rgba(102, 126, 234, 0.35);
-    border-radius: 14px;
+    border-radius: clamp(8px, 1.6vh, 14px);
     background: rgba(102, 126, 234, 0.06);
     cursor: pointer;
     padding: 0;
@@ -478,13 +493,14 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 1.25rem;
+    gap: clamp(0.5rem, 1.6vh, 1.25rem);
     flex-wrap: wrap;
+    flex-shrink: 0;
   }
 
   .shuffle-button {
-    width: 3.9rem;
-    height: 3.9rem;
+    width: clamp(2.8rem, 6.5vh, 3.9rem);
+    height: clamp(2.8rem, 6.5vh, 3.9rem);
     border-radius: 50%;
     border: none;
     background: rgba(255, 255, 255, 0.9);
@@ -511,13 +527,13 @@
   }
 
   .play-button {
-    width: 5.6rem;
-    height: 5.6rem;
+    width: clamp(3.4rem, 8.5vh, 5.6rem);
+    height: clamp(3.4rem, 8.5vh, 5.6rem);
     border-radius: 50%;
     border: none;
     background: linear-gradient(135deg, #ffffff 0%, #eef2ff 100%);
     color: #667eea;
-    font-size: 2.1rem;
+    font-size: clamp(1.3rem, 3vh, 2.1rem);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -541,10 +557,10 @@
 
   .tempos {
     display: flex;
-    gap: 0.5rem;
+    gap: 0.3rem;
     background: rgba(255, 255, 255, 0.18);
     border: 1px solid rgba(255, 255, 255, 0.28);
-    padding: 0.35rem;
+    padding: 0.25rem;
     border-radius: 999px;
   }
 
@@ -552,9 +568,9 @@
     border: none;
     background: transparent;
     color: white;
-    font-size: 0.95rem;
+    font-size: clamp(0.72rem, 1.5vh, 0.95rem);
     font-weight: 700;
-    padding: 0.55rem 0.95rem;
+    padding: clamp(0.3rem, 0.9vh, 0.55rem) clamp(0.5rem, 1.2vw, 0.95rem);
     border-radius: 999px;
     cursor: pointer;
     transition: background 0.16s, color 0.16s, transform 0.12s;
@@ -570,6 +586,22 @@
     background: white;
     color: #4c5fd0;
     box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18);
+  }
+
+  .step:global(.tap-pressed) {
+    transform: scale(0.93);
+    transition-duration: 60ms;
+  }
+
+  .play-button:global(.tap-pressed),
+  .shuffle-button:global(.tap-pressed) {
+    transform: scale(0.94);
+    transition-duration: 60ms;
+  }
+
+  .tempo-button:global(.tap-pressed),
+  .mute-button:global(.tap-pressed) {
+    transform: scale(0.95);
   }
 
   @media (max-width: 640px) {
@@ -612,24 +644,25 @@
     .steps {
       /* Due file da tre: le celle restano grandi abbastanza per un dito. */
       grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
       gap: 0.25rem;
     }
 
     .step {
-      height: 3.5rem;
+      height: 100%;
       border-radius: 11px;
     }
 
     .play-button {
-      width: 4.6rem;
-      height: 4.6rem;
-      font-size: 1.7rem;
+      width: clamp(3.2rem, 8vh, 4.6rem);
+      height: clamp(3.2rem, 8vh, 4.6rem);
+      font-size: clamp(1.2rem, 2.8vh, 1.7rem);
     }
 
     .shuffle-button {
-      width: 3.4rem;
-      height: 3.4rem;
-      font-size: 1.45rem;
+      width: clamp(2.6rem, 6vh, 3.4rem);
+      height: clamp(2.6rem, 6vh, 3.4rem);
+      font-size: clamp(1.1rem, 2.4vh, 1.45rem);
     }
 
     .tempos {

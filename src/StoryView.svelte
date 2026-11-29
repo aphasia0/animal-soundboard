@@ -1,6 +1,7 @@
 <script>
     import { createEventDispatcher, onMount, onDestroy } from "svelte";
     import { triggerVibration } from "./audioUtils.js";
+    import { tap } from "./tapAction.js";
     import { fade, fly, scale } from "svelte/transition";
 
     export let story; // The story object
@@ -130,7 +131,7 @@
 <main>
     <!-- svelte-ignore a11y-click-events-have-key-events -->
     <!-- svelte-ignore a11y-no-static-element-interactions -->
-    <div class="story-container" on:click={handleClick}>
+    <div class="story-container" use:tap={handleClick}>
         <picture class="story-bg-container">
             <source
                 media="(orientation: portrait)"

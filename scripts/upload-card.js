@@ -4,41 +4,41 @@
  * con supporto alla generazione AI via prompt (Nano Banana / TTS HTTP) o da video.
  *
  * Comandi:
- *   upload            Crea una card (audio WebM + immagine) da PROMPT o da VIDEO
- *   categories        Elenca le categorie dell'utente (id, icona, nome, n. card)
- *   cards             Elenca le card (id, nome, categoria, audio, immagine)
- *   move-card         Sposta una o più card in un'altra categoria
- *   delete-card       Elimina una card dal Database e dai bucket Storage (card-images, card-sounds)
- *   create-category   Crea una nuova categoria e imposta CAT per i comandi successivi
- *   video             Crea un video locale da una categoria Supabase (TTS del nome + audio card)
+ *   cards list        Elenca le card (id, nome, categoria, audio, immagine)
+ *   cards add         Crea una card (audio WebM + immagine) da PROMPT o da VIDEO
+ *   cards move        Sposta una o più card in un'altra categoria
+ *   cards delete      Elimina una card dal Database e dai bucket Storage
+ *   cards video       Crea un video locale da una categoria Supabase
+ *   categories list   Elenca le categorie dell'utente (id, icona, nome, n. card)
+ *   categories add    Crea una nuova categoria e imposta CAT per i comandi successivi
  *   help              Mostra l'aiuto
  *
  * ── Visualizzazione e Cancellazione Card ──────────────────────────────────────
  *   # Elenca le card di una specifica categoria:
- *   SUPABASE_PASSWORD=*** node upload-card.js cards --category <uuid_o_nome_categoria>
+ *   SUPABASE_PASSWORD=*** node upload-card.js cards list --category <uuid_o_nome_categoria>
  *
  *   # Elimina una card per ID (cancella sia DB che Storage):
- *   SUPABASE_PASSWORD=*** node upload-card.js delete-card --id <uuid_card>
+ *   SUPABASE_PASSWORD=*** node upload-card.js cards delete --id <uuid_card>
  *
  *   # Elimina una card per Nome (con prima verifica via --dry-run):
- *   SUPABASE_PASSWORD=*** node upload-card.js delete-card --name "Leone" --dry-run
- *   SUPABASE_PASSWORD=*** node upload-card.js delete-card --name "Leone"
+ *   SUPABASE_PASSWORD=*** node upload-card.js cards delete --name "Leone" --dry-run
+ *   SUPABASE_PASSWORD=*** node upload-card.js cards delete --name "Leone"
  *
  * ── Flusso da Prompt (AI + TTS) ───────────────────────────────────────────────
  *   # Genera immagine (Nano Banana / Gemini 3.1 Flash Image) e audio voce TTS:
- *   GEMINI_API_KEY=*** node upload-card.js upload \
+ *   GEMINI_API_KEY=*** node upload-card.js cards add \
  *     --prompt "Un leone ruggente nella savana" \
  *     --category <uuid_categoria|nome>
  *
  *   # Modalità musica (Lyria 3.5: brano completo, convertito in WebM).
  *   # Senza --seconds conserva tutta la durata generata da Lyria.
- *   GEMINI_API_KEY=*** node upload-card.js upload \
+ *   GEMINI_API_KEY=*** node upload-card.js cards add \
  *     --prompt "Una sinfonia allegra di chitarra" \
  *     --audio-mode music \
  *     --category <uuid_categoria|nome>
  *
  *   # Modalità effetti (nome card via TTS + ElevenLabs Sound Effects).
- *   GEMINI_API_KEY=*** ELEVENLABS_API_KEY=*** node upload-card.js upload \
+ *   GEMINI_API_KEY=*** ELEVENLABS_API_KEY=*** node upload-card.js cards add \
  *     --name "Tuono" \
  *     --prompt "Un tuono lontano durante un temporale" \
  *     --audio-mode effects \
@@ -1045,7 +1045,7 @@ function resolveCategory(categories, ref, flagName) {
   if (UUID_RE.test(ref)) {
     throw new Error(
       `${flagName}: nessuna categoria con id ${ref}. ` +
-        "Controlla l'UUID con `node upload-card.js categories`."
+        "Controlla l'UUID con `node upload-card.js categories list`."
     );
   }
 
@@ -1130,7 +1130,7 @@ async function runRemote({ audioWebm, imagePath, name, category }, connection = 
   console.log(`\nFatto (remoto)!`);
 }
 
-// ── Comando: upload ───────────────────────────────────────────────────────────
+// ── Comando: cards add ────────────────────────────────────────────────────────
 async function runUpload(flags) {
   const args = parseUploadArgs(flags);
   let { mode, prompt, fullPrompt, additionalInfo, audioMode, musicModel, seconds, geminiApiKey, elevenLabsApiKey, input, start, end, image, name, key, category, speechText } = args;
@@ -1255,13 +1255,13 @@ async function runUpload(flags) {
       // Flusso legacy da video / file audio
       if (!input || isNaN(start) || isNaN(end) || !name || !category) {
         console.error(
-          "Parametri mancanti per upload. Usa:\n\n" +
-            "  # DA PROMPT (Google AI):\n" +
-            "  GEMINI_API_KEY=*** node upload-card.js upload \\\n" +
+          "Parametri mancanti per cards add. Usa:\n\n" +
+            "  # DA PROMPT (AI):\n" +
+            "  GEMINI_API_KEY=*** node upload-card.js cards add \\\n" +
             '    --prompt "Un leone ruggente nella savana" \\\n' +
             "    --category <uuid_categoria|nome> [--audio-mode voice|music|effects] [--name \"Leone\"]\n\n" +
             "  # DA VIDEO/FILE:\n" +
-            "  node upload-card.js upload --mode local|remote \\\n" +
+            "  node upload-card.js cards add --mode local|remote \\\n" +
             "    --input video.mp4 --start 0 --end 15 \\\n" +
             '    [--image frame.jpg] --name "Leone" --category <categoria_id>'
         );
@@ -1414,7 +1414,7 @@ async function runCards(flags) {
   console.log(`\nTotale: ${rows.length} card`);
 }
 
-// ── Comando: move-card (sposta card tra categorie) ────────────────────────────
+// ── Comando: cards move (sposta card tra categorie) ───────────────────────────
 async function runMoveCard(flags) {
   const toRef = flagValue(flags, "to") || flagValue(flags, "destination");
   const fromRef = flagValue(flags, "from") || flagValue(flags, "source");
@@ -1822,7 +1822,7 @@ async function runCreateCategory(flags) {
   console.log(`Per esportarla anche in questa shell: export CAT=${category.id}`);
 }
 
-// ── Comando: video (categoria Supabase → video locale) ────────────────────────
+// ── Comando: cards video (categoria Supabase → video locale) ──────────────────
 function safeFileName(value, fallback = "video") {
   const cleaned = String(value || "")
     .normalize("NFC")
@@ -2332,6 +2332,17 @@ function colorizeHelp(text) {
       const envVar = line.match(/^(\s+)([A-Z][A-Z0-9_]+)(\s{2,}.*)$/);
       if (envVar) return envVar[1] + paintHelp("32", envVar[2]) + envVar[3];
 
+      const groupCommand = line.match(
+        /^(\s{2})(cards|categories)\s+([a-z][a-z0-9-]*)(\s{2,}.*)$/
+      );
+      if (groupCommand) {
+        return (
+          groupCommand[1] +
+          paintHelp("32", `${groupCommand[2]} ${groupCommand[3]}`) +
+          groupCommand[4]
+        );
+      }
+
       const command = line.match(/^(\s{2})([a-z][a-z0-9-]+)(\s{2,}.*)$/);
       if (command) {
         return command[1] + paintHelp("32", command[2]) + command[3];
@@ -2350,96 +2361,102 @@ function printHelp() {
 Sound Pad CLI — gestione e generazione card con AI, TTS HTTP e Supabase
 
 Uso:
-  node upload-card.js <comando> [opzioni]
+  node upload-card.js <gruppo> <comando> [opzioni]
+  node upload-card.js <comando-storico> [opzioni]
 
 Comandi disponibili:
-  categories        Elenca tutte le categorie dell'utente
-  create-category   Crea una nuova categoria (restituisce il suo UUID)
-  cards             Elenca le card dell'utente (filtrabili per categoria)
-  move-card         Sposta una o più card in un'altra categoria
-  delete-card       Elimina una card dal DB e dai bucket Storage (card-images e card-sounds)
-  upload            Crea una card (audio WebM + immagine) da PROMPT o da VIDEO/FILE
-  video             Crea un video locale partendo da una categoria Supabase
+  cards list        Elenca le card (default se scrivi solo "cards")
+  cards add         Crea una card da prompt, video, audio o immagine
+  cards move        Sposta una o più card in un'altra categoria
+  cards delete      Elimina una card da DB e Storage
+  cards video       Crea un video locale da una categoria Supabase
+  categories list   Elenca le categorie (default se scrivi solo "categories")
+  categories add    Crea una nuova categoria e imposta CAT
   help              Mostra questo manuale d'aiuto
+
+Alias:
+  cards ls / cards rm / cards mv / cards create / cards upload
+  categories ls / categories create
+  upload, move-card, delete-card, create-category, list-cards, list-categories
 
 ────────────────────────────────────────────────────────────────────────────────
 ESEMPI PER OGNI COMANDO
 ────────────────────────────────────────────────────────────────────────────────
 
-1. Comando: categories (Elenco categorie)
+1. Comando: categories list (Elenco categorie)
   # Elenca ID, icona, nome e numero card di tutte le tue categorie
-  SUPABASE_PASSWORD=*** node upload-card.js categories
+  SUPABASE_PASSWORD=*** node upload-card.js categories list
 
   # Stampa in formato JSON
-  SUPABASE_PASSWORD=*** node upload-card.js categories --json
+  SUPABASE_PASSWORD=*** node upload-card.js categories list --json
 
-2. Comando: create-category (Creazione categoria)
+2. Comando: categories add (Creazione categoria)
   # Crea una nuova categoria specificando nome ed emoji.
   # L'UUID viene salvato in .soundpad-cat.env e diventa il valore di CAT
   # usato dai comandi successivi quando --category viene omesso.
-  SUPABASE_PASSWORD=*** node upload-card.js create-category --name "Strumenti" --emoji "🎺"
+  SUPABASE_PASSWORD=*** node upload-card.js categories add --name "Strumenti" --emoji "🎺"
 
   # Crea una categoria con emoji predefinita (📁)
-  SUPABASE_PASSWORD=*** node upload-card.js create-category --name "Natura"
+  SUPABASE_PASSWORD=*** node upload-card.js categories add --name "Natura"
 
   # Imposta CAT anche nella shell corrente (eval):
-  eval "$(SUPABASE_PASSWORD=*** node upload-card.js create-category --name "Natura" --export)"
+  eval "$(SUPABASE_PASSWORD=*** node upload-card.js categories add --name "Natura" --export)"
 
-3. Comando: cards (Elenco card)
+3. Comando: cards list (Elenco card)
   # Elenca tutte le card dell'utente in tutte le categorie
-  SUPABASE_PASSWORD=*** node upload-card.js cards
+  SUPABASE_PASSWORD=*** node upload-card.js cards list
 
   # Elenca le card di una specifica categoria (per nome o UUID)
-  SUPABASE_PASSWORD=*** node upload-card.js cards --category "Animali"
-  SUPABASE_PASSWORD=*** node upload-card.js cards --category <uuid_categoria|nome> --json
+  SUPABASE_PASSWORD=*** node upload-card.js cards list --category "Animali"
+  SUPABASE_PASSWORD=*** node upload-card.js cards list --category <uuid_categoria|nome> --json
 
-4. Comando: move-card (Sposta card tra categorie)
+4. Comando: cards move (Sposta card tra categorie)
   # Sposta una card per nome (confronto senza maiuscole/accenti)
-  SUPABASE_PASSWORD=*** node upload-card.js move-card \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards move \\
     --name "Leone" --to "Animali"
 
   # Sposta più card in una volta (nomi separati da virgola)
-  SUPABASE_PASSWORD=*** node upload-card.js move-card \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards move \\
     --names "Leone,Tigre,Orso" --to "Animali"
 
   # Sposta per UUID (uno o più separati da virgola)
-  SUPABASE_PASSWORD=*** node upload-card.js move-card \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards move \\
     --ids <uuid1>,<uuid2> --to <uuid_categoria>
 
   # Disambigua con --from se lo stesso nome esiste in più categorie
-  SUPABASE_PASSWORD=*** node upload-card.js move-card \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards move \\
     --name "Albero" --from "Natura" --to "Alfabeto"
 
   # Sposta tutte le card di una categoria in un'altra
-  SUPABASE_PASSWORD=*** node upload-card.js move-card \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards move \\
     --all --from "Animali" --to "Dinosauri"
 
   # Mostra cosa verrebbe spostato senza modificare nulla
-  SUPABASE_PASSWORD=*** node upload-card.js move-card \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards move \\
     --names "Leone,Tigre" --to "Animali" --dry-run
 
-5. Comando: delete-card (Eliminazione card da DB e Storage)
+5. Comando: cards delete (Eliminazione card da DB e Storage)
   # Elimina una card per ID (rimuove il record da DB e i file da card-images/card-sounds)
-  SUPABASE_PASSWORD=*** node upload-card.js delete-card --id <uuid_card>
+  SUPABASE_PASSWORD=*** node upload-card.js cards delete --id <uuid_card>
 
   # Simula l'eliminazione per nome senza cancellare nulla (--dry-run)
-  SUPABASE_PASSWORD=*** node upload-card.js delete-card --name "Leone" --dry-run
+  SUPABASE_PASSWORD=*** node upload-card.js cards delete --name "Leone" --dry-run
 
   # Elimina una card per nome, filtrando per categoria
-  SUPABASE_PASSWORD=*** node upload-card.js delete-card --name "Leone" --category "Animali"
+  SUPABASE_PASSWORD=*** node upload-card.js cards delete --name "Leone" --category "Animali"
 
   # Elimina tutte le card corrispondenti a quel nome
-  SUPABASE_PASSWORD=*** node upload-card.js delete-card --name "Gatto" --all
+  SUPABASE_PASSWORD=*** node upload-card.js cards delete --name "Gatto" --all
 
-6. Comando: upload (Creazione e caricamento card)
+6. Comando: cards add (Creazione e caricamento card)
   # A) Da PROMPT con AI (voce TTS HTTP + Immagine Nano Banana):
-  GEMINI_API_KEY=*** node upload-card.js upload \\
+  GEMINI_API_KEY=*** node upload-card.js cards add \\
     --prompt "Leone" \\
     --additional-info "un maestoso leone che ruggisce nella savana al tramonto" \\
     --category <uuid_categoria|nome>
 
   # B) Da PROMPT in modalità MUSICA con Google Lyria 3.5:
-  GEMINI_API_KEY=*** node upload-card.js upload \\
+  GEMINI_API_KEY=*** node upload-card.js cards add \\
     --prompt "Chitarra" \\
     --additional-info "una chitarra acustica di legno con note musicali colorate" \\
     --audio-mode music \\
@@ -2448,7 +2465,7 @@ ESEMPI PER OGNI COMANDO
 
   # C) Da PROMPT in modalità EFFETTI: il nome della card è letto dal TTS HTTP,
   #    mentre ElevenLabs Sound Effects genera solo l'effetto:
-  GEMINI_API_KEY=*** ELEVENLABS_API_KEY=*** node upload-card.js upload \\
+  GEMINI_API_KEY=*** ELEVENLABS_API_KEY=*** node upload-card.js cards add \\
     --name "Tuono" \\
     --prompt "Un tuono lontano durante un temporale" \\
     --additional-info "pioggia intensa, atmosfera cinematografica" \\
@@ -2457,48 +2474,48 @@ ESEMPI PER OGNI COMANDO
     --category <uuid_categoria|nome>
 
   # D) Da PROMPT in LOCALE (salva gli asset in public/):
-  GEMINI_API_KEY=*** node upload-card.js upload \\
+  GEMINI_API_KEY=*** node upload-card.js cards add \\
     --prompt "Un albero fiorito" \\
     --category animals \\
     --mode local
 
   # E) Da FILE VIDEO (estrae traccia audio WebM + fotogramma centrale):
-  SUPABASE_PASSWORD=*** node upload-card.js upload \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards add \\
     --input video.mp4 --start 10 --end 25 \\
     --name "Leone" --category <uuid_categoria|nome>
 
   # F) Da FILE AUDIO e IMMAGINE già pronti:
-  SUPABASE_PASSWORD=*** node upload-card.js upload \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards add \\
     --input audio.m4a --start 0 --end 15 \\
     --image foto.jpg --name "Leone" --category <uuid_categoria|nome>
 
-7. Comando: video (Video locale da una categoria Supabase)
+7. Comando: cards video (Video locale da una categoria Supabase)
   # Scarica tutte le card della categoria, genera il TTS del nome e monta
   # per ogni card: immagine fissa + [TTS nome][audio della card].
   # I segmenti vengono uniti in un unico video con cambio immagine a fine audio.
   # Il nome del file include data e ora (es. animali-2026-11-27_15-42-10.mp4),
   # così più esecuzioni in batch non si sovrascrivono.
-  SUPABASE_PASSWORD=*** node upload-card.js video \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards video \\
     --category "Animali" --out ./videos
 
   # Un video separato per ogni card (invece di un unico montaggio)
-  SUPABASE_PASSWORD=*** node upload-card.js video \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards video \\
     --category "Animali" --per-card --out ./videos
 
   # Scegli a terminale quali card includere (elenco numerato; invio = tutte)
-  SUPABASE_PASSWORD=*** node upload-card.js video \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards video \\
     --category "Animali" --select-cards --out ./videos
 
   # Solo alcune card, nell'ordine indicato (nomi o UUID separati da virgola)
-  SUPABASE_PASSWORD=*** node upload-card.js video \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards video \\
     --category "Animali" --cards "Leone,Tigre,Gatto" --out ./videos
 
   # Ordine audio inverso (prima il suono della card, poi il nome) e pausa di 0.4s
-  SUPABASE_PASSWORD=*** node upload-card.js video \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards video \\
     --category <uuid_categoria|nome> --audio-order sound-first --gap 0.4
 
   # Formato verticale e nome file personalizzato
-  SUPABASE_PASSWORD=*** node upload-card.js video \\
+  SUPABASE_PASSWORD=*** node upload-card.js cards video \\
     --category "Animali" --size 1080x1920 --name animali
 
 8. Comando: help (Aiuto)
@@ -2514,9 +2531,22 @@ Variabili d'ambiente:
   TTS_URL             Base dell'API TTS HTTP [default: https://tts.antoniogiordano.dev]
   ELEVENLABS_API_KEY  API Key ElevenLabs per --audio-mode effects
   ELEVENLABS_TOKEN    Alias supportato per ELEVENLABS_API_KEY
-  CAT                 Categoria corrente, impostata da create-category
+  CAT                 Categoria corrente, impostata da categories add
 
-Flag upload da Prompt:
+Flag cards list:
+  --category <uuid|nome>    Filtra le card per categoria
+  --json                    Stampa in JSON
+
+Flag categories list:
+  --json                    Stampa in JSON
+
+Flag categories add:
+  --name "Nome"             Nome della categoria (obbligatorio)
+  --emoji <emoji>           Emoji della categoria [default: 📁]
+  --export                  Stampa export CAT=... per la shell corrente
+  --json                    Stampa la categoria creata in JSON
+
+Flag cards add:
   --prompt <testo>          Titolo/messaggio principale della card (es. "Gatto")
   --additional-info <info>  Dettagli aggiuntivi per guidare l'AI (es. "gatto rosso sul divano")
   --audio-mode <tipo>       voice (TTS HTTP), music (Google Lyria 3.5) o effects (nome TTS + ElevenLabs) [default: voice]
@@ -2531,7 +2561,7 @@ Log diagnostici:
   Richieste HTTP, parametri Google/ElevenLabs/TTS/Supabase e comandi ffmpeg sono stampati su stderr.
   Chiavi API, token e password vengono redatti automaticamente.
 
-Flag move-card:
+Flag cards move:
   --to <uuid|nome>          Categoria di destinazione (obbligatorio)
   --from <uuid|nome>        Categoria di partenza (consigliato, obbligatorio con --all)
   --id <uuid>               Sposta una card per ID
@@ -2542,14 +2572,14 @@ Flag move-card:
   --dry-run                 Mostra cosa verrebbe spostato senza modificare nulla
   --json                    Stampa l'esito (o il piano) in JSON
 
-Flag delete-card:
+Flag cards delete:
   --id <uuid>               ID della card da cancellare
   --name "Nome"             Nome della card da cancellare
   --category <uuid|nome>    Filtra per categoria se ci sono più card con lo stesso nome
   --all                     Cancella tutte le card trovate con quel nome
   --dry-run                 Mostra cosa verrebbe cancellato senza eseguire
 
-Flag video:
+Flag cards video:
   --category <uuid|nome>    Categoria Supabase da trasformare in video (obbligatorio)
   --out <dir>               Cartella di destinazione [default: ./videos]
   --name <nome>             Nome base del file, senza estensione; data e ora
@@ -2573,28 +2603,89 @@ Flag video:
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
+// Struttura in stile Docker: gruppo (cards/categories) + verbo.
+const COMMAND_GROUPS = {
+  cards: {
+    defaultCommand: "cards-list",
+    commands: {
+      list: "cards-list",
+      ls: "cards-list",
+      add: "cards-add",
+      create: "cards-add",
+      upload: "cards-add",
+      move: "cards-move",
+      mv: "cards-move",
+      delete: "cards-delete",
+      rm: "cards-delete",
+      remove: "cards-delete",
+      video: "video",
+      help: "help",
+    },
+  },
+  categories: {
+    defaultCommand: "categories-list",
+    commands: {
+      list: "categories-list",
+      ls: "categories-list",
+      add: "categories-add",
+      create: "categories-add",
+      help: "help",
+    },
+  },
+};
+
+// I comandi storici restano funzionanti come alias.
+const LEGACY_COMMAND_ALIASES = {
+  upload: "cards-add",
+  "add-card": "cards-add",
+  "create-card": "cards-add",
+  "list-cards": "cards-list",
+  "move-card": "cards-move",
+  move: "cards-move",
+  mv: "cards-move",
+  "delete-card": "cards-delete",
+  delete: "cards-delete",
+  remove: "cards-delete",
+  "remove-card": "cards-delete",
+  "list-categories": "categories-list",
+  "add-category": "categories-add",
+  "create-category": "categories-add",
+  "make-video": "video",
+  "category-video": "video",
+  video: "video",
+};
+
 async function main() {
   const argv = process.argv.slice(2);
-  const aliases = {
-    "list-categories": "categories",
-    "list-cards": "cards",
-    "delete-card": "delete-card",
-    delete: "delete-card",
-    remove: "delete-card",
-    "remove-card": "delete-card",
-    "move-card": "move-card",
-    move: "move-card",
-    mv: "move-card",
-    "add-category": "create-category",
-    "make-video": "video",
-    "category-video": "video",
-  };
-
-  let command = "upload";
+  let command = "cards-add"; // Comando predefinito: cards add (storicamente upload).
   let tokens = argv;
-  if (argv[0] && !argv[0].startsWith("-")) {
-    command = aliases[argv[0]] || argv[0];
-    tokens = argv.slice(1);
+
+  if (argv.length > 0 && !argv[0].startsWith("-")) {
+    const first = argv[0];
+    const rest = argv.slice(1);
+
+    if (COMMAND_GROUPS[first]) {
+      const group = COMMAND_GROUPS[first];
+      const subcommand = rest.length > 0 && !rest[0].startsWith("-")
+        ? rest[0]
+        : null;
+
+      if (subcommand === null) {
+        command = group.defaultCommand;
+        tokens = rest;
+      } else {
+        command = group.commands[subcommand];
+        tokens = rest.slice(1);
+        if (!command) {
+          console.error(`Comando sconosciuto: ${first} ${subcommand}`);
+          printHelp();
+          process.exit(1);
+        }
+      }
+    } else {
+      command = LEGACY_COMMAND_ALIASES[first] || first;
+      tokens = rest;
+    }
   }
 
   const flags = parseFlags(tokens);
@@ -2604,25 +2695,25 @@ async function main() {
     return;
   }
 
-  logParams("⚙️ Comando CLI:", { command, flags });
+  logParams("⚙️ Comando CLI:", { command, tokens, flags });
 
   switch (command) {
-    case "upload":
+    case "cards-add":
       await runUpload(flags);
       break;
-    case "categories":
-      await runCategories(flags);
-      break;
-    case "cards":
+    case "cards-list":
       await runCards(flags);
       break;
-    case "move-card":
+    case "cards-move":
       await runMoveCard(flags);
       break;
-    case "delete-card":
+    case "cards-delete":
       await runDeleteCard(flags);
       break;
-    case "create-category":
+    case "categories-list":
+      await runCategories(flags);
+      break;
+    case "categories-add":
       await runCreateCategory(flags);
       break;
     case "video":

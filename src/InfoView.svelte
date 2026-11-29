@@ -116,8 +116,9 @@
 <style>
     main {
         width: 100%;
-        min-height: 100vh;
-        min-height: 100dvh;
+        height: 100vh;
+        height: 100dvh;
+        overflow: hidden;
         background: #667eea;
         display: flex;
         flex-direction: column;
@@ -130,11 +131,14 @@
 
     .info-view {
         width: 100%;
-        max-width: 600px;
-        padding: 0;
+        max-width: none;
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 4.5rem clamp(0.3rem, 2vw, 1rem) 1rem;
         box-sizing: border-box;
         position: relative;
-        padding-top: 4.5rem;
     }
 
     .top-nav {
@@ -172,7 +176,9 @@
         border: 1px solid rgba(255, 255, 255, 0.2);
         text-align: center;
         box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2);
-        margin-bottom: 1rem;
+        max-width: 900px;
+        margin: 0 auto 1rem;
+        width: 100%;
     }
 
     .title {

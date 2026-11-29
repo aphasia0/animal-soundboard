@@ -9,6 +9,23 @@ test.beforeEach(async ({ page }) => {
   await mockPublicContent(page);
 });
 
+// La Home non scorre: le categorie vivono su pagine esplicite.
+async function findCategoryOnHome(page, name) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const button = page.getByRole('button', { name });
+    if (await button.count()) return button;
+    const next = page.getByRole('button', { name: 'Pagina successiva' });
+    if (!(await next.count()) || (await next.isDisabled())) break;
+    await next.click();
+  }
+  throw new Error(`Categoria non trovata in home: ${name}`);
+}
+
+async function openCategoryFromHome(page, name) {
+  const button = await findCategoryOnHome(page, name);
+  await button.first().click();
+}
+
 test.describe('mode select', () => {
   test('renders all seven modes', async ({ page }) => {
     await page.goto('/');
@@ -61,7 +78,7 @@ test.describe('single card mode', () => {
 
     for (const category of categories) {
       await page.goto('/home');
-      await page.getByRole('button', { name: category.name }).click();
+      await openCategoryFromHome(page, category.name);
       await expect(page).toHaveURL(new RegExp(`${category.url}$`));
       await expect(page.locator('.item-button.primary')).toBeVisible();
     }
@@ -190,6 +207,7 @@ test.describe('deep links and history', () => {
     await expect(page.locator('.item-name')).toHaveText('Correre');
 
     await page.locator('.palette-btn[title="Indietro"]').click();
+    await findCategoryOnHome(page, /Verbi/);
     await expect(page.getByRole('button', { name: /Verbi/ })).toBeVisible();
   });
 });

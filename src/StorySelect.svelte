@@ -2,6 +2,7 @@
     import { createEventDispatcher } from "svelte";
     import { stories } from "./stories.js";
     import { triggerVibration } from "./audioUtils.js";
+    import { tap } from "./tapAction.js";
     import { fade, fly, scale } from "svelte/transition";
 
     const dispatch = createEventDispatcher();
@@ -46,7 +47,7 @@
 
         <div class="grid">
             {#each stories as story, i}
-                <button class="card" on:click={() => selectStory(story)} in:fly={{ y: 50, duration: 600, delay: i * 150 }}>
+                <button class="card" use:tap={() => selectStory(story)} in:fly={{ y: 50, duration: 600, delay: i * 150 }}>
                     <div class="image-container">
                         {#if story.chunks && story.chunks[0]}
                             <img
@@ -73,8 +74,9 @@
 <style>
     main {
         width: 100%;
-        min-height: 100vh;
-        min-height: 100dvh;
+        height: 100vh;
+        height: 100dvh;
+        overflow: hidden;
         display: flex;
         flex-direction: column;
         align-items: flex-start;
@@ -86,21 +88,20 @@
     .story-select {
         width: 100%;
         flex: 1;
+        min-height: 0;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: flex-start;
-        padding: 2rem;
+        padding: clamp(0.6rem, 2vh, 2rem) clamp(0.6rem, 2vw, 2rem);
         box-sizing: border-box;
+        position: relative;
     }
 
     .top-bar {
-        position: fixed;
-        top: calc(1rem + env(safe-area-inset-top));
-        left: calc(1rem + env(safe-area-inset-left));
-        right: calc(1rem + env(safe-area-inset-right));
-        display: flex;
-        justify-content: space-between;
+        position: absolute;
+        top: clamp(0.5rem, 1.6vh, 1rem);
+        left: clamp(0.5rem, 2vw, 1rem);
         z-index: 100;
     }
 
@@ -108,8 +109,8 @@
         background: rgba(255, 255, 255, 0.9);
         border: none;
         border-radius: 15px;
-        width: 3.2rem;
-        height: 3.2rem;
+        width: clamp(2.4rem, 5.5vh, 3.2rem);
+        height: clamp(2.4rem, 5.5vh, 3.2rem);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -126,27 +127,29 @@
 
     .title {
         color: white;
-        font-size: 3rem;
+        font-size: clamp(1.3rem, 3.4vh, 3rem);
         font-weight: bold;
-        margin-top: 4rem;
-        margin-bottom: 1.5rem;
+        margin: 0 0 clamp(0.5rem, 1.8vh, 1.5rem);
         text-shadow: 2px 2px 8px rgba(0, 0, 0, 0.3);
         text-align: center;
+        flex-shrink: 0;
     }
 
     .grid {
+        flex: 1;
+        min-height: 0;
         display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        gap: 2rem;
-        max-width: 800px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-auto-rows: minmax(0, 1fr);
+        gap: clamp(0.5rem, 1.8vh, 2rem);
+        max-width: none;
         width: 100%;
-        padding-bottom: 2rem;
     }
 
     .card {
         background: white;
         border: none;
-        border-radius: 24px;
+        border-radius: clamp(14px, 2.6vh, 24px);
         padding: 0;
         display: flex;
         flex-direction: column;
@@ -158,9 +161,16 @@
             box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
         box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
         overflow: hidden;
-        min-height: 280px;
+        min-height: 0;
+        height: 100%;
         user-select: none;
     }
+
+    .card:global(.tap-pressed) {
+        transform: scale(0.97);
+        transition-duration: 90ms;
+    }
+
     @media (hover: hover) and (pointer: fine) {
         .card:hover {
             transform: translateY(-8px) scale(1.015);
@@ -175,7 +185,8 @@
 
     .image-container {
         width: 100%;
-        height: 180px;
+        flex: 1;
+        min-height: 0;
         background: #f0f0f0;
         position: relative;
         overflow: hidden;
@@ -194,7 +205,7 @@
     }
 
     .emoji-fallback {
-        font-size: 4rem;
+        font-size: 3rem;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -202,75 +213,41 @@
     }
 
     .card-info {
-        padding: 1.5rem;
+        flex-shrink: 0;
+        padding: clamp(0.4rem, 1.4vh, 1.2rem);
         display: flex;
         flex-direction: column;
         align-items: center;
     }
 
     .name {
-        font-size: 1.6rem;
+        font-size: clamp(0.9rem, 2.2vh, 1.5rem);
         font-weight: 700;
         color: #333;
-        margin-bottom: 0.25rem;
+        margin-bottom: 0.1rem;
         text-align: center;
+        line-height: 1.15;
     }
 
     .description {
-        font-size: 1rem;
+        font-size: clamp(0.68rem, 1.5vh, 0.95rem);
         color: #888;
         text-align: center;
     }
 
-    @media (max-width: 768px) {
-        .title {
-            font-size: 2rem;
-            margin-bottom: 1rem;
-        }
+    @media (max-height: 560px) and (orientation: landscape) {
         .grid {
-            gap: 1rem;
-            max-width: 600px;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            grid-auto-rows: minmax(0, 1fr);
         }
-        .card {
-            min-height: 220px;
-            border-radius: 18px;
-        }
-        .image-container {
-            height: 130px;
-        }
-        .card-info {
-            padding: 1rem;
-        }
-        .name {
-            font-size: 1.3rem;
-        }
-        .description {
-            font-size: 0.9rem;
-        }
-    }
 
-    @media (max-width: 480px) {
-        .story-select {
-            padding: 1rem;
-        }
         .title {
-            font-size: 1.5rem;
-            margin-bottom: 0.75rem;
+            font-size: 1.2rem;
+            margin-bottom: 0.25rem;
         }
-        .grid {
-            gap: 0.75rem;
-        }
-        .card {
-            min-height: 180px;
-        }
-        .image-container {
-            height: 100px;
-        }
+
         .name {
-            font-size: 1.1rem;
-        }
-        .description {
-            font-size: 0.8rem;
+            font-size: 0.9rem;
         }
     }
 </style>

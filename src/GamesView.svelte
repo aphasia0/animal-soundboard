@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher } from 'svelte';
   import { triggerVibration } from './audioUtils.js';
+  import { tap } from './tapAction.js';
   import { fly } from 'svelte/transition';
   import TouchTheBox from './TouchTheBox.svelte';
   import MuoviLaScatola from './MuoviLaScatola.svelte';
@@ -60,7 +61,7 @@
         {#each games as game, i}
           <button
             class="card"
-            on:click={() => selectGame(game.id)}
+            use:tap={() => selectGame(game.id)}
             in:fly={{ y: 50, duration: 600, delay: i * 100 }}
           >
             <div class="emoji">{game.emoji}</div>
@@ -76,8 +77,9 @@
 <style>
   main {
     width: 100%;
-    min-height: 100vh;
-    min-height: 100dvh;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -89,19 +91,20 @@
   .games-view {
     width: 100%;
     flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: flex-start;
-    padding: 2rem;
+    padding: clamp(0.6rem, 2vh, 2rem) clamp(0.6rem, 2vw, 2rem);
     box-sizing: border-box;
     position: relative;
   }
 
   .top-nav {
     position: absolute;
-    top: 1rem;
-    left: 1rem;
+    top: clamp(0.6rem, 1.8vh, 1rem);
+    left: clamp(0.6rem, 2vw, 1rem);
     z-index: 100;
   }
 
@@ -109,8 +112,8 @@
     background: rgba(255, 255, 255, 0.9);
     border: none;
     border-radius: 15px;
-    width: 3.2rem;
-    height: 3.2rem;
+    width: clamp(2.4rem, 5.5vh, 3.2rem);
+    height: clamp(2.4rem, 5.5vh, 3.2rem);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -127,28 +130,29 @@
 
   .title {
     color: white;
-    font-size: 3rem;
+    font-size: clamp(1.4rem, 3.6vh, 3rem);
     font-weight: bold;
-    margin-top: 1rem;
-    margin-bottom: 2rem;
+    margin: 0 0 clamp(0.6rem, 2vh, 2rem);
     text-shadow: 2px 2px 8px rgba(0, 0, 0, 0.3);
     text-align: center;
+    flex-shrink: 0;
   }
 
   .grid {
+    flex: 1;
+    min-height: 0;
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 2rem;
-    max-width: 800px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(0.6rem, 2vh, 2rem);
+    max-width: none;
     width: 100%;
-    padding-bottom: 2rem;
   }
 
   .card {
     background: linear-gradient(135deg, #ffffff 0%, #f0f0f0 100%);
     border: none;
-    border-radius: 30px;
-    padding: 3rem 2rem;
+    border-radius: clamp(16px, 2.8vh, 30px);
+    padding: clamp(0.6rem, 2vh, 3rem) clamp(0.6rem, 1.5vw, 2rem);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -158,9 +162,15 @@
       transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
       box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
     box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
-    min-height: 250px;
+    min-height: 0;
+    height: 100%;
     user-select: none;
     -webkit-user-select: none;
+  }
+
+  .card:global(.tap-pressed) {
+    transform: scale(0.97);
+    transition-duration: 90ms;
   }
 
   @media (hover: hover) and (pointer: fine) {
@@ -177,56 +187,30 @@
   }
 
   .emoji {
-    font-size: 6rem;
-    margin-bottom: 1rem;
+    font-size: clamp(2.2rem, 9vh, 6rem);
+    margin-bottom: clamp(0.2rem, 1vh, 1rem);
     line-height: 1;
   }
 
   .name {
-    font-size: 2rem;
+    font-size: clamp(0.95rem, 2.8vh, 2rem);
     font-weight: bold;
     color: #667eea;
-    margin-bottom: 0.5rem;
+    margin-bottom: 0.2rem;
     text-align: center;
+    line-height: 1.15;
   }
 
   .description {
-    font-size: 1.2rem;
+    font-size: clamp(0.7rem, 1.6vh, 1.2rem);
     color: #666;
     text-align: center;
+    line-height: 1.2;
   }
 
-  @media (max-width: 768px) {
-    .title {
-      font-size: 2rem;
-      margin-bottom: 1.5rem;
-    }
-
+  @media (max-width: 640px) {
     .grid {
-      gap: 1rem;
-      max-width: 400px;
-    }
-
-    .card {
-      padding: 2rem 1rem;
-      min-height: 200px;
-      border-radius: 20px;
-    }
-
-    .emoji {
-      font-size: 4rem;
-    }
-
-    .name {
-      font-size: 1.5rem;
-    }
-
-    .description {
-      font-size: 1rem;
-    }
-
-    .games-view {
-      padding: 1rem;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

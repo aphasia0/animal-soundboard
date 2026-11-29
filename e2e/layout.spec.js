@@ -131,7 +131,7 @@ test('page backgrounds stay uniform during overscroll', async ({ page }) => {
   }
 });
 
-test('the app shell allows native document scrolling', async ({ page }) => {
+test('the app shell is locked to the viewport', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('main')).toBeVisible();
 
@@ -141,37 +141,34 @@ test('the app shell allows native document scrolling', async ({ page }) => {
     const main = getComputedStyle(document.querySelector('main'));
 
     return {
-      htmlPosition: html.position,
-      bodyPosition: body.position,
-      bodyOverflowY: body.overflowY,
-      mainOverflowY: main.overflowY,
+      htmlOverflow: html.overflowY,
+      bodyOverflow: body.overflowY,
+      mainOverflow: main.overflowY,
+      scrollHeight: document.documentElement.scrollHeight,
+      innerHeight: window.innerHeight,
       scrollingElement: document.scrollingElement?.tagName,
     };
   });
 
-  expect(shell.htmlPosition).toBe('static');
-  expect(shell.bodyPosition).toBe('static');
-  expect(shell.bodyOverflowY).not.toBe('hidden');
-  expect(shell.mainOverflowY).toBe('visible');
+  expect(shell.htmlOverflow).toBe('hidden');
+  expect(shell.bodyOverflow).toBe('hidden');
+  expect(shell.scrollHeight).toBeLessThanOrEqual(shell.innerHeight);
   expect(shell.scrollingElement).toBe('HTML');
 });
 
-test('home scrolls the document instead of an inner viewport', async ({ page }) => {
+test('home paginates instead of scrolling', async ({ page }) => {
   await page.goto('/home');
-  await expect(page.locator('main')).toBeVisible();
   await expect(page.locator('.grid .card').first()).toBeVisible();
+  await expect(page.locator('.pager')).toBeVisible();
 
-  const scrollHeight = await page.evaluate(() => document.documentElement.scrollHeight);
-  const viewportHeight = await page.evaluate(() => window.innerHeight);
-  expect(scrollHeight).toBeGreaterThan(viewportHeight);
+  const firstPage = await page.locator('.grid .name').allTextContents();
+  await page.getByRole('button', { name: 'Pagina successiva' }).click();
+  const secondPage = await page.locator('.grid .name').allTextContents();
+  expect(secondPage.join('|')).not.toBe(firstPage.join('|'));
 
-  await page.evaluate(() => window.scrollTo(0, 200));
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
-
-  const scroll = await page.evaluate(() => ({
-    documentTop: document.documentElement.scrollTop,
-    mainTop: document.querySelector('main').scrollTop,
+  const layout = await page.evaluate(() => ({
+    scrollHeight: document.documentElement.scrollHeight,
+    innerHeight: window.innerHeight,
   }));
-  expect(scroll.documentTop).toBeGreaterThan(0);
-  expect(scroll.mainTop).toBe(0);
+  expect(layout.scrollHeight).toBeLessThanOrEqual(layout.innerHeight);
 });

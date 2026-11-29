@@ -28,19 +28,21 @@ npx playwright test -g "slug"
 
 ## Worker container (`worker/`)
 
-- `worker/server.js` espone `POST /upload` e `GET /health` e lancia `scripts/upload-card.js upload` con `spawn` (mai shell). Esegue i job in serie; `requestId` è idempotente.
+- `worker/server.js` espone `POST /upload` e `GET /health` e lancia `scripts/upload-card.js cards add` con `spawn` (mai shell). Esegue i job in serie; `requestId` è idempotente.
 - Config: `cp worker/.env.example worker/.env`, poi `cd worker && docker compose up -d --build`. `worker/.env` è gitignored.
-- Per Raspberry Pi 3 compila da x86 con `docker buildx build --platform linux/arm/v7 -t soundpad-worker:armv7 -f worker/Dockerfile .` (usa `linux/arm64` con `uname -m` = `aarch64`). Il comando `video` non è esposto: è troppo pesante per il Pi.
+- Per Raspberry Pi 3 compila da x86 con `docker buildx build --platform linux/arm/v7 -t soundpad-worker:armv7 -f worker/Dockerfile .` (usa `linux/arm64` con `uname -m` = `aarch64`). Il comando `cards video` non è esposto: è troppo pesante per il Pi.
 - Il worker usa ancora il login utente e scrive in `user_cards`; per `soundpad_public_cards` / `public/<card_uuid>/...` serve una variante con `service_role`.
-- `POST /upload` accetta `category` come UUID o nome: il CLI risolve il nome prima di generare audio/immagine, con errore esplicito se è ambiguo. Vale anche per `upload --mode remote` da shell.
+- `POST /upload` accetta `category` come UUID o nome: il CLI risolve il nome prima di generare audio/immagine, con errore esplicito se è ambiguo. Vale anche per `cards add --mode remote` da shell.
 - n8n: `worker/n8n-worker-upload.json` (Execute Workflow Trigger → Code di validazione → IF → HTTP) e `worker/n8n-mcp-workflow.json` (MCP Server Trigger + Call n8n Workflow Tool verso il primo). La validazione sta solo nel sottoworkflow e non lancia eccezioni: restituisce `{ok:false, error, dettagli}`. Contratto esposto dal tool: `name` obbligatorio (etichetta + parola pronunciata), `prompt` facoltativo (fallback `name`), `additionalInfo` non esposto. In un `Call n8n Workflow Tool` un `$fromAI(...)` senza quarto argomento è required: i campi facoltativi hanno bisogno di un default, anche `''`. Entrambi i JSON contengono `WORKER_TOKEN` in chiaro e sono gitignored; il nodo `crea_card` richiede di selezionare il sottoworkflow dopo l'import.
 - In modalità `voice` il TTS pronuncia `--name` se presente, altrimenti il prompt; il worker passa `--name` al CLI solo se il chiamante lo ha indicato. In `effects` il nome della card viene comunque letto dal TTS e ElevenLabs genera solo l'effetto: l'audio finale è voce + effetto. Il TTS è l'API HTTP in `TTS_URL` (default `https://tts.antoniogiordano.dev`) con `speed=3` fisso.
 
 ## Layout e Safari iOS
 
-- `public/global.css` lascia `html` e `body` nel flusso naturale del documento: non reintrodurre `position: fixed`, `overflow: hidden` o `overscroll-behavior: none` globali. Safari nasconde/anima le proprie barre solo con lo scroll nativo del documento, non con un `<main>` a altezza fissa e `overflow-y: auto`.
-- `ModeSelect`, `Home`, `GamesView`, `StorySelect`, `BandView` e `InfoView` usano `min-height: 100dvh` e lo scroll del documento. `CategoryView`, `StoryView`, `TouchTheBox` e `MuoviLaScatola` restano viste immersive a viewport bloccato.
-- I fallback viewport vanno nell'ordine `100vh` poi `100dvh`. Le safe area si applicano una sola volta al contenitore radice; controlli fixed e modali devono aggiungere gli inset necessari senza duplicarli nei figli.
+- L'app è **bloccata sul viewport**: `public/global.css` mette `overflow: hidden` su `html` e `body` e ogni vista usa `height: 100dvh` (fallback `100vh`). Non reintrodurre lo scroll del documento: un bambino che sfiora il vetro deve toccare, non spostare la pagina. La conseguenza voluta è che le barre di Safari non si nascondono con lo scroll.
+- Le viste sono full-bleed, senza `max-width`, e adattano i contenuti con `clamp()` sull'altezza (`vh`/`dvh`). `ModeSelect`, `Home`, `GamesView`, `StorySelect`, `BandView`, `SoundQuizView` e `CalmView` riempiono lo schermo; `CategoryView`, `StoryView`, `TouchTheBox` e `MuoviLaScatola` restano immersive.
+- I contenuti dinamici non scorrono: `Home` e le categorie di `SoundQuizView` usano **pagine esplicite** (`PAGE_SIZE` + pulsanti ◀ ▶). Se aggiungi elementi a quelle liste, verifica che le pagine restino piene ma non traboccanti.
+- **Eccezione**: `InfoView` è una pagina per adulti e scorre internamente (`.info-view { overflow-y: auto; overscroll-behavior: contain }`). Non usare questo pattern nelle viste per bambini.
+- Le safe area si applicano una sola volta al contenitore radice; controlli fixed e modali devono aggiungere gli inset necessari senza duplicarli nei figli.
 - In modalità “Aggiungi a Home” iOS usa `apple-mobile-web-app-status-bar-style=black-translucent` e il fondo `#667eea` di `html`/`body`: non ripristinare la status bar `default` o un body chiaro, altrimenti ricompare la fascia bianca superiore.
 - `public/manifest.webmanifest` e le icone in `public/icons/` rendono l’app installabile e standalone (`display: standalone`). Le icone PNG sono generate dal sorgente `public/icons/icon.svg`; l’`apple-touch-icon` deve restare PNG perché iOS ignora gli SVG. Non c’è un service worker: l’app dipende da Supabase e non deve servire bundle in cache potenzialmente obsoleti.
 
@@ -88,6 +90,7 @@ npx playwright test -g "slug"
 
 ## Asset e input
 
+- I controlli interattivi delle modalità usano `use:tap` da `src/tapAction.js`: l'azione parte su `pointerdown` (basta sfiorare), ignora i pulsanti annidati e lascia il `click` per tastiera e screen reader. Non mettere `on:click` e `use:tap` sullo stesso elemento.
 - `public/animals-nocircle/` serve ai giochi “Tocca la Scatola” e “Muovi la Scatola” (e ai mock e2e): non spostarlo.
 - `public/assets/stories/` serve a storie e relativi audio.
 - `public/build/` è generato da Rollup (gitignored).
@@ -99,9 +102,9 @@ npx playwright test -g "slug"
 - `migrate-user-card-assets-to-public.js --owner UUID [--category UUID ... | --private-category UUID ...] [--apply]`: copia gli asset in `public/<card_uuid>/`.
 - `migrate-user-cards-to-public.js --owner UUID --category UUID [--slug verbi] --apply`: scrive le tabelle pubbliche e poi elimina i record privati. Le chiamate REST non sono transazionali; è rieseguibile e verifica prima che gli asset esistano.
 - In entrambi: anteprima di default, `--apply` per eseguire, `--help` per le opzioni. `--category` e `--private-category` sono ripetibili e mutuamente esclusive. `--slug` richiede una sola `--category`, viene normalizzato in minuscolo, rifiuta slug riservati (`home`, `random`, `stories`, `gameshub`, `info`, `category`, `animals`, `work`, ...) e conflitti con altri slug.
-- Seed e migrazioni non caricano `.env`: passa `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` nell'ambiente. `scripts/upload-card.js` (anche `npm run cli|video|analyze`) carica il `.env` da solo; per i comandi remoti richiede `SUPABASE_EMAIL` + `SUPABASE_PASSWORD`, per video/TTS anche `ffmpeg`; la voce usa l'API HTTP in `TTS_URL` (default `https://tts.antoniogiordano.dev`, `speed=3` fisso). Aiuto completo: `node scripts/upload-card.js help`.
-- Se manca `SUPABASE_URL`, `upload-card.js` usa un progetto Supabase hardcoded: esporta sempre l'URL esplicito e usa `--dry-run` prima di `delete-card`/`move-card`.
-- `create-category` salva `CAT` in `.soundpad-cat.env` (gitignored); i comandi successivi la usano se `--category` è omesso.
+- Seed e migrazioni non caricano `.env`: passa `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` nell'ambiente. `scripts/upload-card.js` (anche `npm run cli|video|analyze`) carica il `.env` da solo; per i comandi remoti richiede `SUPABASE_EMAIL` + `SUPABASE_PASSWORD`, per video/TTS anche `ffmpeg`; la voce usa l'API HTTP in `TTS_URL` (default `https://tts.antoniogiordano.dev`, `speed=3` fisso). Comandi raggruppati in stile Docker: `cards list|add|move|delete|video` e `categories list|add`; i nomi storici (`upload`, `move-card`, ...) restano alias. Aiuto completo: `node scripts/upload-card.js help`.
+- Se manca `SUPABASE_URL`, `upload-card.js` usa un progetto Supabase hardcoded: esporta sempre l'URL esplicito e usa `--dry-run` prima di `cards delete`/`cards move`.
+- `categories add` salva `CAT` in `.soundpad-cat.env` (gitignored); i comandi successivi la usano se `--category` è omesso.
 - SQL: `supabase-public-cards-ddl.sql` crea tabelle/policy/storage; `supabase-public-cards-migration.sql` è la migrazione dati, richiede di configurare `owner_id` e termina con `rollback;` — sostituiscilo con `commit;` per applicarla.
 
 ## Supabase client

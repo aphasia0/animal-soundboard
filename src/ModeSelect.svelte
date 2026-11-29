@@ -2,6 +2,7 @@
     import { createEventDispatcher } from "svelte";
     import { signOut } from "./authStore.js";
     import { triggerVibration } from "./audioUtils.js";
+    import { tap } from "./tapAction.js";
     import { fade, fly, scale } from "svelte/transition";
 
     export let currentUser = null;
@@ -72,7 +73,7 @@
         <h3 class="title" in:scale={{ duration: 500, delay: 100 }}>Scegli Modalità</h3>
 
         <div class="grid">
-            <button class="card enabled" on:click={() => selectMode(1)} in:fly={{ y: 50, duration: 600, delay: 150 }}>
+            <button class="card enabled" use:tap={() => selectMode(1)} in:fly={{ y: 50, duration: 600, delay: 150 }}>
                 <div class="icon-container">
                     <svg class="mode-icon" viewBox="0 0 60 80" fill="none">
                         <rect
@@ -91,7 +92,7 @@
                 <div class="description">Modalità classica</div>
             </button>
 
-            <button class="card enabled" on:click={() => selectMode(2)} in:fly={{ y: 50, duration: 600, delay: 250 }}>
+            <button class="card enabled" use:tap={() => selectMode(2)} in:fly={{ y: 50, duration: 600, delay: 250 }}>
                 <div class="icon-container">
                     <svg
                         class="mode-icon dual-icon"
@@ -124,7 +125,7 @@
                 <div class="description">Due card affiancate</div>
             </button>
 
-            <button class="card enabled" on:click={() => selectMode("stories")} in:fly={{ y: 50, duration: 600, delay: 350 }}>
+            <button class="card enabled" use:tap={() => selectMode("stories")} in:fly={{ y: 50, duration: 600, delay: 350 }}>
                 <div class="icon-container">
                     <div class="emoji-icon">🐺</div>
                 </div>
@@ -132,7 +133,7 @@
                 <div class="description">Storie interattive</div>
             </button>
 
-            <button class="card enabled" on:click={() => selectMode("band")} in:fly={{ y: 50, duration: 600, delay: 450 }}>
+            <button class="card enabled" use:tap={() => selectMode("band")} in:fly={{ y: 50, duration: 600, delay: 450 }}>
                 <div class="icon-container">
                     <div class="emoji-icon">🎺</div>
                 </div>
@@ -140,7 +141,7 @@
                 <div class="description">Fai musica</div>
             </button>
 
-            <button class="card enabled" on:click={() => selectMode("quiz")} in:fly={{ y: 50, duration: 600, delay: 450 }}>
+            <button class="card enabled" use:tap={() => selectMode("quiz")} in:fly={{ y: 50, duration: 600, delay: 450 }}>
                 <div class="icon-container">
                     <div class="emoji-icon">👂</div>
                 </div>
@@ -148,7 +149,7 @@
                 <div class="description">Due carte, un suono</div>
             </button>
 
-            <button class="card enabled" on:click={() => selectMode("calm")} in:fly={{ y: 50, duration: 600, delay: 550 }}>
+            <button class="card enabled" use:tap={() => selectMode("calm")} in:fly={{ y: 50, duration: 600, delay: 550 }}>
                 <div class="icon-container">
                     <div class="emoji-icon">🌙</div>
                 </div>
@@ -156,7 +157,7 @@
                 <div class="description">Rilassati</div>
             </button>
 
-            <button class="card enabled" on:click={() => selectMode("games")} in:fly={{ y: 50, duration: 600, delay: 650 }}>
+            <button class="card enabled" use:tap={() => selectMode("games")} in:fly={{ y: 50, duration: 600, delay: 650 }}>
                 <div class="icon-container">
                     <div class="emoji-icon">🎮</div>
                 </div>
@@ -170,24 +171,23 @@
 <style>
     main {
         width: 100%;
-        min-height: 100vh;
-        min-height: 100dvh;
+        height: 100vh;
+        height: 100dvh;
+        overflow: hidden;
         display: flex;
         flex-direction: column;
-        align-items: flex-start;
-        justify-content: flex-start;
         background: #667eea;
         padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     }
 
     .mode-select {
-        width: 100%;
         flex: 1;
+        min-height: 0;
+        width: 100%;
         display: flex;
         flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: 2rem;
+        align-items: stretch;
+        padding: clamp(0.5rem, 1.6vh, 1.5rem) clamp(0.6rem, 2vw, 2rem);
         box-sizing: border-box;
         position: relative;
     }
@@ -198,12 +198,12 @@
 
     .title {
         color: white;
-        font-size: 3rem;
+        font-size: clamp(1.1rem, 3.2vh, 2.4rem);
         font-weight: bold;
-        margin-top: auto;
-        margin-bottom: 3rem;
+        margin: 0 0 clamp(0.35rem, 1.4vh, 1.2rem);
         text-shadow: 2px 2px 8px rgba(0, 0, 0, 0.3);
         text-align: center;
+        flex-shrink: 0;
     }
 
     /* ── Auth Button ─────────────────────────────── */
@@ -214,14 +214,14 @@
         display: flex;
         flex-shrink: 0;
         gap: 0.5rem;
-        margin-bottom: 1rem;
+        margin-bottom: clamp(0.2rem, 0.8vh, 0.6rem);
     }
     .auth-btn {
         background: rgba(255, 255, 255, 0.9);
         border: none;
         border-radius: 15px;
-        height: 3.2rem;
-        padding: 0 1.5rem;
+        height: clamp(2.2rem, 5vh, 3.2rem);
+        padding: 0 clamp(0.8rem, 1.8vw, 1.5rem);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -237,10 +237,10 @@
         box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
     }
     .user-avatar {
-        font-size: 1.5rem;
+        font-size: 1.3rem;
     }
     .login-text {
-        font-size: 1rem;
+        font-size: clamp(0.75rem, 1.5vh, 1rem);
     }
     .user-menu {
         position: absolute;
@@ -276,27 +276,28 @@
     }
 
     .grid {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: center;
-        align-items: stretch;
-        gap: 2rem;
-        max-width: 1080px;
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-auto-rows: minmax(0, 1fr);
+        gap: clamp(0.45rem, 1.4vh, 1.5rem);
         width: 100%;
-        margin-bottom: auto;
+        max-width: none;
     }
 
-    .grid .card {
-        /* Tre per riga; la quinta card resta centrata da sola. */
-        flex: 1 1 calc((100% - 4rem) / 3);
-        max-width: 340px;
+    /* La settima modalità resta centrata nella sua riga. */
+    .grid > :nth-child(7) {
+        grid-column: 2;
     }
 
     .card {
+        height: 100%;
+        min-height: 0;
         background: linear-gradient(135deg, #ffffff 0%, #f0f0f0 100%);
         border: none;
-        border-radius: 30px;
-        padding: 3rem 2rem;
+        border-radius: clamp(14px, 2.4vh, 30px);
+        padding: clamp(0.4rem, 1.6vh, 1.8rem) clamp(0.4rem, 1vw, 1.2rem);
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -306,10 +307,15 @@
             transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
             box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
         box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
-        min-height: 250px;
         position: relative;
         user-select: none;
         -webkit-user-select: none;
+        overflow: hidden;
+    }
+
+    .card:global(.tap-pressed) {
+        transform: scale(0.97);
+        transition-duration: 90ms;
     }
 
     @media (hover: hover) and (pointer: fine) {
@@ -329,114 +335,82 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        height: 100px;
-        margin-bottom: 1rem;
+        height: clamp(2.4rem, 8.5vh, 6rem);
+        margin-bottom: clamp(0.2rem, 0.8vh, 0.8rem);
+        flex-shrink: 0;
     }
 
     .mode-icon {
-        width: 70px;
-        height: 95px;
+        width: clamp(1.9rem, 5vh, 4.2rem);
+        height: clamp(2.6rem, 7vh, 5.7rem);
     }
 
     .mode-icon.dual-icon {
-        width: 115px;
+        width: clamp(3rem, 8vh, 6.5rem);
     }
 
     .emoji-icon {
-        font-size: 5.5rem;
+        font-size: clamp(1.9rem, 6.5vh, 4.6rem);
         line-height: 1;
     }
 
     .name {
-        font-size: 2rem;
+        font-size: clamp(0.85rem, 2.1vh, 1.6rem);
         font-weight: bold;
         color: #667eea;
-        margin-bottom: 0.5rem;
+        margin-bottom: 0.15rem;
         text-align: center;
+        line-height: 1.15;
     }
 
     .description {
-        font-size: 1.2rem;
+        font-size: clamp(0.68rem, 1.45vh, 1rem);
         color: #666;
         text-align: center;
+        line-height: 1.2;
     }
 
-    @media (max-width: 768px) {
-        .title {
-            font-size: 2rem;
-            margin-bottom: 2rem;
-        }
-
+    @media (max-width: 820px) {
         .grid {
-            gap: 1.5rem;
-            max-width: 400px;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
         }
 
-        .grid .card {
-            flex-basis: 100%;
-            max-width: 100%;
+        .grid > :nth-child(7) {
+            grid-column: 1 / -1;
+            justify-self: center;
+            width: calc(50% - 0.3rem);
+        }
+    }
+
+    /* Telefono in orizzontale e altre viste basse: due righe da quattro. */
+    @media (max-height: 560px) and (orientation: landscape) {
+        .grid {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
         }
 
-        .card {
-            padding: 2rem 1rem;
-            min-height: 200px;
-            border-radius: 20px;
+        .grid > :nth-child(7) {
+            grid-column: auto;
+            width: 100%;
+            justify-self: stretch;
         }
 
-        .mode-icon {
-            width: 50px;
-            height: 70px;
+        .title {
+            font-size: 1.2rem;
+            margin-bottom: 0.3rem;
         }
 
-        .mode-icon.dual-icon {
-            width: 85px;
+        .icon-container {
+            height: 2.4rem;
+            margin-bottom: 0.1rem;
         }
 
         .emoji-icon {
-            font-size: 4rem;
-        }
-
-        .name {
-            font-size: 1.5rem;
-        }
-
-        .description {
-            font-size: 1rem;
-        }
-
-        .mode-select {
-            padding: 1rem;
-        }
-
-        .title {
-            font-size: 1.5rem;
-            margin-bottom: 1.5rem;
-        }
-
-        .grid {
-            gap: 0.75rem;
+            font-size: 1.8rem;
         }
 
         .card {
-            padding: 1.5rem 1rem;
-            min-height: 150px;
-        }
-
-        .mode-icon {
-            width: 40px;
-            height: 55px;
-        }
-
-        .mode-icon.dual-icon {
-            width: 65px;
-        }
-
-        .name {
-            font-size: 1.2rem;
-        }
-
-        .description {
-            font-size: 0.9rem;
+            padding: 0.3rem;
+            border-radius: 14px;
         }
     }
 </style>

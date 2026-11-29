@@ -78,6 +78,9 @@ test('fits the viewport without horizontal scroll', async ({ page }) => {
   const layout = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
     viewportWidth: window.innerWidth,
+    scrollHeight: document.documentElement.scrollHeight,
+    innerHeight: window.innerHeight,
   }));
   expect(layout.scrollWidth).toBeLessThanOrEqual(layout.viewportWidth);
+  expect(layout.scrollHeight).toBeLessThanOrEqual(layout.innerHeight);
 });

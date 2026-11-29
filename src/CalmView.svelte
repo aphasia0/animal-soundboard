@@ -2,6 +2,7 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import { triggerVibration } from './audioUtils.js';
   import { createCalmEngine } from './calmEngine.js';
+  import { tap } from './tapAction.js';
 
   const dispatch = createEventDispatcher();
 
@@ -186,7 +187,7 @@
     <header class="top-bar">
       <button
         class="back-button"
-        on:click={() => dispatch('back')}
+        use:tap={() => dispatch('back')}
         title="Indietro"
         aria-label="Indietro"
       >
@@ -199,7 +200,7 @@
       <h1 class="title"><span aria-hidden="true">🌙</span> Calma</h1>
 
       {#if phase === 'running'}
-        <button class="stop-button" on:click={finish} title="Ferma la musica" aria-label="Ferma la musica">
+        <button class="stop-button" use:tap={finish} title="Ferma la musica" aria-label="Ferma la musica">
           <span aria-hidden="true">■</span>
         </button>
       {:else}
@@ -207,9 +208,9 @@
       {/if}
     </header>
 
-    <section class="stage" role="presentation" on:click={tapSound}>
+    <section class="stage" role="presentation" use:tap={tapSound}>
       {#if phase === 'idle'}
-        <button class="moon-button" on:click={start} aria-label="Inizia la musica calma">
+        <button class="moon-button" use:tap={start} aria-label="Inizia la musica calma">
           <span aria-hidden="true">🌙</span>
         </button>
         <p class="prompt">Tocca la luna per iniziare</p>
@@ -219,7 +220,7 @@
             <button
               class="duration-button"
               class:duration-active={durationId === option.id}
-              on:click={() => toggleDuration(option.id)}
+              use:tap={() => toggleDuration(option.id)}
               aria-pressed={durationId === option.id}
             >
               {option.label}
@@ -244,13 +245,13 @@
         <h2 class="done-title">Bravo</h2>
         <p class="prompt">Respira ancora un po' se vuoi</p>
         <div class="done-actions">
-          <button class="primary-button" on:click={start}>Ancora</button>
-          <button class="secondary-button" on:click={() => dispatch('back')}>Indietro</button>
+          <button class="primary-button" use:tap={start}>Ancora</button>
+          <button class="secondary-button" use:tap={() => dispatch('back')}>Indietro</button>
         </div>
       {/if}
 
       {#if needsResume}
-        <button class="resume-button" on:click={resumeSession}>Riprendi</button>
+        <button class="resume-button" use:tap={resumeSession}>Riprendi</button>
       {/if}
     </section>
   </div>
@@ -260,8 +261,9 @@
   main {
     position: relative;
     width: 100%;
-    min-height: 100vh;
-    min-height: 100dvh;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
     background:
       radial-gradient(circle at 50% 18%, #34327a 0%, #1e1b4b 46%, #0f172a 100%);
     background-color: #0f172a;
@@ -273,9 +275,10 @@
   .calm {
     position: relative;
     width: 100%;
-    max-width: 900px;
+    max-width: none;
     flex: 1;
-    padding: 1rem 1.25rem 2rem;
+    min-height: 0;
+    padding: clamp(0.5rem, 1.6vh, 1rem) clamp(0.6rem, 2vw, 1.5rem) clamp(0.6rem, 2vh, 2rem);
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -358,14 +361,14 @@
     position: relative;
     z-index: 1;
     flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 1.4rem;
+    gap: clamp(0.6rem, 1.8vh, 1.4rem);
     text-align: center;
-    min-height: 0;
-    padding-bottom: 3rem;
+    padding-bottom: clamp(1rem, 3vh, 3rem);
   }
 
   .moon-button {
@@ -392,6 +395,16 @@
 
   .moon-button:active {
     transform: scale(0.97);
+  }
+
+  .moon-button:global(.tap-pressed) {
+    transform: scale(0.96);
+  }
+
+  .duration-button:global(.tap-pressed),
+  .stop-button:global(.tap-pressed),
+  .back-button:global(.tap-pressed) {
+    transform: scale(0.94);
   }
 
   .prompt {

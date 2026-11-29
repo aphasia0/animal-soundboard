@@ -108,6 +108,10 @@ A generative, low-demand soundscape for self-regulation and bedtime:
 
 ### 🇮🇹 Key Features
 
+- **Full-screen, no-scroll layout**: every mode fits the viewport; dynamic lists
+  such as the home categories are paged instead of scrolled
+- **Immediate touch**: controls react on first contact (`pointerdown`), so a
+  light brush is enough and a small finger movement cannot cancel the tap
 - **Italian Localization**: All 50+ animal names with proper TTS pronunciation (Alice voice)
 - **Text-to-Speech Audio**: Italian voice pronouncing each item name
 - **Single-Button Interface**: Large, accessible button occupying 90% of screen
@@ -276,58 +280,61 @@ node scripts/generateStoryAssets.js
 node scripts/generate-sounds.js
 ```
 
-### CLI contenuti (categorie, card, upload)
+### CLI contenuti (cards, categories)
 
 `scripts/upload-card.js` è una piccola CLI per gestire le categorie e caricare
 nuove card partendo da una clip audio + un'immagine ricavate da un video.
+I comandi sono raggruppati in stile Docker: `cards list|add|move|delete|video`
+e `categories list|add`. I nomi storici (`upload`, `move-card`, `delete-card`,
+`create-category`, `cards`, `categories`) restano disponibili come alias.
 Serve `ffmpeg` nel PATH e le dipendenze in `scripts/`
 (`cd scripts && npm install`). Tutti i comandi remoti richiedono
 `SUPABASE_PASSWORD` (password dell'account configurato nello script).
 
 ```bash
 # Mostra id, icona, nome e numero di card delle tue categorie
-SUPABASE_PASSWORD=*** node scripts/upload-card.js categories
-SUPABASE_PASSWORD=*** node scripts/upload-card.js categories --json
+SUPABASE_PASSWORD=*** node scripts/upload-card.js categories list
+SUPABASE_PASSWORD=*** node scripts/upload-card.js categories list --json
 
 # Crea una categoria: il suo UUID viene salvato come CAT e usato
 # automaticamente dai comandi successivi (se --category è omesso)
-SUPABASE_PASSWORD=*** node scripts/upload-card.js create-category \
+SUPABASE_PASSWORD=*** node scripts/upload-card.js categories add \
   --name "Animali" --emoji "🐾"
 
 # Per impostare CAT anche nella shell corrente:
-eval "$(SUPABASE_PASSWORD=*** node scripts/upload-card.js create-category \
+eval "$(SUPABASE_PASSWORD=*** node scripts/upload-card.js categories add \
   --name "Animali" --emoji "🐾" --export)"
 
 # Elenca le card (id, nome, categoria); --category filtra una sezione
-SUPABASE_PASSWORD=*** node scripts/upload-card.js cards
-SUPABASE_PASSWORD=*** node scripts/upload-card.js cards --category "Animali"
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards list
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards list --category "Animali"
 
 # Sposta una card in un'altra sezione (prima con --dry-run)
-SUPABASE_PASSWORD=*** node scripts/upload-card.js move-card \
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards move \
   --name "Albero" --to "Alfabeto" --dry-run
-SUPABASE_PASSWORD=*** node scripts/upload-card.js move-card \
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards move \
   --id <uuid_card> --to <uuid_categoria>
 
 # Analizza un video: trova i suoni, legge le etichette (OCR), estrae le
 # immagini e stampa i comandi di upload pronti da eseguire
-# CAT è già impostata da create-category; usa --category per sovrascriverla
+# CAT è già impostata da categories add; usa --category per sovrascriverla
 node scripts/upload-card.js analyze --input video.webm > upload.sh
 bash upload.sh
 # oppure: npm run --silent analyze -- --input video.webm > upload.sh
 
 # Rilascio locale passando direttamente il video (mp4, webm, mov…):
 # senza --image viene estratto il fotogramma centrale, quadrato 1024x1024
-node scripts/upload-card.js upload --mode local \
+node scripts/upload-card.js cards add --mode local \
   --input video.mp4 --start 12 --end 27 \
   --name "Nome Card" --category animals
 
 # Rilascio su Supabase (--category = UUID o nome di user_categories)
-SUPABASE_PASSWORD=*** node scripts/upload-card.js upload --mode remote \
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards add --mode remote \
   --input video.mp4 --start 12 --end 27 \
   --name "Nome Card" --category <uuid_o_nome_categoria>
 
 # Puoi sempre passare un'immagine già pronta
-node scripts/upload-card.js upload --mode local \
+node scripts/upload-card.js cards add --mode local \
   --input video.mp4 --start 12 --end 27 \
   --image frame.jpg --name "Nome Card" --category animals
 ```
@@ -353,7 +360,7 @@ centrale, così la card non deve tagliarlo ulteriormente. Con un input audio
 `--image` resta obbligatorio; in ogni caso deve essere un'immagine
 (jpg, png, webp, gif), non un video.
 
-#### `video`: da categoria Supabase a video locale
+#### `cards video`: da categoria Supabase a video locale
 
 Crea un video locale partendo da una categoria esistente: per ogni card scarica
 immagine e audio da Supabase, genera con l'API TTS HTTP la voce del nome e monta
@@ -366,19 +373,19 @@ export SUPABASE_PASSWORD=***
 export TTS_URL=https://tts.antoniogiordano.dev
 
 # Un unico video con tutte le card della categoria
-node scripts/upload-card.js video --category "Animali" --out ./videos
+node scripts/upload-card.js cards video --category "Animali" --out ./videos
 
 # Un video separato per ogni card
-node scripts/upload-card.js video --category "Animali" --per-card
+node scripts/upload-card.js cards video --category "Animali" --per-card
 
 # Scegli a terminale quali card includere (elenco numerato; invio = tutte)
-node scripts/upload-card.js video --category "Animali" --select-cards
+node scripts/upload-card.js cards video --category "Animali" --select-cards
 
 # Solo alcune card, nell'ordine indicato (nomi o UUID)
-node scripts/upload-card.js video --category "Animali" --cards "Leone,Tigre,Gatto"
+node scripts/upload-card.js cards video --category "Animali" --cards "Leone,Tigre,Gatto"
 
 # Ordine audio inverso (prima il suono, poi il nome) e pausa tra le card
-node scripts/upload-card.js video --category "Animali" \
+node scripts/upload-card.js cards video --category "Animali" \
   --audio-order sound-first --gap 0.4 --size 1080x1920
 ```
 
@@ -408,14 +415,14 @@ Il comando `analyze` automatizza l'analisi del video:
 2. legge le etichette mostrate nel video con OCR (macOS Vision)
 3. raggruppa i suoni per etichetta (gestisce clacson e campanelli)
 4. estrae e ritaglia un'immagine 1024×1024 per ogni veicolo
-5. stampa su **stdout** un comando `upload` per ogni card
+5. stampa su **stdout** un comando `cards add` per ogni card
 
 I log e la tabella riepilogativa vanno su **stderr**, quindi l'output è
 redirigibile e direttamente eseguibile:
 
 ```bash
 export SUPABASE_PASSWORD=***
-# CAT è già impostata da create-category; usa --category per sovrascriverla
+# CAT è già impostata da categories add; usa --category per sovrascriverla
 
 node scripts/upload-card.js analyze --input video.webm > upload.sh
 cat upload.sh     # controlla i comandi
@@ -429,35 +436,35 @@ L'OCR è opzionale: richiede macOS con Xcode Command Line Tools. Senza OCR
 (`--no-ocr` o sistema non macOS) i suoni vengono comunque rilevati e
 raggruppati, ma i nomi diventano `Veicolo 1`, `Veicolo 2`, ecc.
 
-#### `cards` e `move-card`: gestire le card esistenti
+#### `cards list` e `cards move`: gestire le card esistenti
 
-`cards` elenca le card con UUID, nome e categoria; serve a trovare l'UUID da
-usare con `move-card`.
+`cards list` elenca le card con UUID, nome e categoria; serve a trovare l'UUID
+da usare con `cards move`.
 
 ```bash
-SUPABASE_PASSWORD=*** node scripts/upload-card.js cards
-SUPABASE_PASSWORD=*** node scripts/upload-card.js cards --category "Veicoli"
-SUPABASE_PASSWORD=*** node scripts/upload-card.js cards --json
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards list
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards list --category "Veicoli"
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards list --json
 ```
 
-`move-card` cambia la categoria di una o più card: aggiorna solo `category_id`,
+`cards move` cambia la categoria di una o più card: aggiorna solo `category_id`,
 audio e immagine restano dove sono (nessun nuovo upload).
 
 ```bash
 # Per nome: confronto senza maiuscole/accenti
-SUPABASE_PASSWORD=*** node scripts/upload-card.js move-card \
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards move \
   --name "Albero" --to "Alfabeto"
 
 # Più card in una volta (nomi separati da virgola)
-SUPABASE_PASSWORD=*** node scripts/upload-card.js move-card \
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards move \
   --names "Leone,Tigre,Orso" --to "Animali"
 
 # Per UUID, con sezione di partenza e prova a vuoto
-SUPABASE_PASSWORD=*** node scripts/upload-card.js move-card \
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards move \
   --ids <uuid1>,<uuid2> --from "Veicoli" --to <uuid_categoria> --dry-run
 
 # Tutte le card di una categoria verso un'altra
-SUPABASE_PASSWORD=*** node scripts/upload-card.js move-card \
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards move \
   --all --from "Animali" --to "Dinosauri"
 ```
 
@@ -466,7 +473,9 @@ nome esiste in più categorie, lo script elenca le corrispondenze e si ferma:
 aggiungi `--from` per disambiguare oppure usa `--ids`. `--all` richiede sempre
 `--from`. Con `--json` stampa l'esito (o il piano, con `--dry-run`) in JSON.
 
-Per compatibilità, i flag senza il comando valgono come `upload`:
+Per compatibilità restano disponibili anche i comandi storici (`upload`,
+`move-card`, `delete-card`, `create-category`, `cards` e `categories`). I flag
+senza comando valgono come `cards add`:
 
 ```bash
 node scripts/upload-card.js --mode local --input ... --name ... --category ...
@@ -563,7 +572,7 @@ deterministici e non servono credenziali reali.
 - il transport avanza il playhead e si ferma, velocità e mute cambiano stato
 - il tasto 🎲 riempie la griglia e garantisce sempre un colpo di batteria
 - title, canonical, Open Graph, `sitemap.txt` e `robots.txt` espongono `/band`
-- la griglia non produce scroll orizzontale su uno schermo da 390px
+- la griglia resta dentro il viewport, senza scroll, su uno schermo da 390px
 
 `e2e/sound-quiz.spec.js`
 
@@ -581,7 +590,7 @@ deterministici e non servono credenziali reali.
 - la sessione parte, crea davvero oscillatori e il pulsante Ferma porta alla
   schermata finale
 - title, canonical e sitemap espongono `/calma`
-- nessuno scroll orizzontale su uno schermo da 390px
+- la vista resta dentro il viewport, senza scroll, su uno schermo da 390px
 
 #### Esecuzione
 
@@ -597,8 +606,8 @@ falliti in `test-results/`.
 
 #### Cosa non è coperto
 
-- CLI `scripts/upload-card.js`: `upload`, `video`, `move-card`, TTS, ffmpeg e
-  Supabase reale
+- CLI `scripts/upload-card.js`: `cards add`, `cards video`, `cards move`, TTS,
+  ffmpeg e Supabase reale
 - funzioni di cache/auth e componenti Svelte a livello unitario
 - test visuali/regressione
 - non c'è una pipeline CI (`.github/` assente): i test vanno lanciati manualmente

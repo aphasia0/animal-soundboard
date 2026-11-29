@@ -22,8 +22,9 @@ ed eventualmente elimina la card prima di riprovare.
 
 ## Limiti importanti
 
-- È esposto solo il comando `upload` da prompt. Il comando `video` non è
-  disponibile: la codifica H.264 di un video è troppo pesante per un Pi 3.
+- È esposto solo il comando `cards add` (alias storico `upload`) da prompt. Il
+  comando `cards video` non è disponibile: la codifica H.264 di un video è
+  troppo pesante per un Pi 3.
 - `upload --mode remote` scrive nella tabella **`user_cards`** e usa i path
   `<user_id>/...` nel bucket. **Non crea contenuti pubblici** in
   `soundpad_public_cards` / `public/<card_uuid>/...`: per quello serve una
@@ -166,7 +167,7 @@ Se il CLI fallisce la risposta è `502` con `ok: false` e gli ultimi log in
 Per ottenere gli UUID delle categorie puoi usare il CLI dentro il container:
 
 ```bash
-docker compose exec worker node scripts/upload-card.js categories --json
+docker compose exec worker node scripts/upload-card.js categories list --json
 ```
 
 Altri stati:

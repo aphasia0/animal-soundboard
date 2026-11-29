@@ -201,7 +201,8 @@ function buildArgs(input) {
   // Forma --flag=valore: evita che un prompt che inizia con "--" venga
   // interpretato come un flag dal parser del CLI.
   const args = [
-    "upload",
+    "cards",
+    "add",
     `--prompt=${input.prompt}`,
     `--category=${input.category}`,
     `--mode=${input.mode}`,
