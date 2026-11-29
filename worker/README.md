@@ -268,7 +268,7 @@ anche vuoto: `$fromAI('name', '...', 'string', '')`.
 | `SUPABASE_EMAIL` | — | Login utente del CLI |
 | `SUPABASE_PASSWORD` | — | Password del CLI |
 | `GEMINI_API_KEY` | — | Immagini Nano Banana e musica Lyria |
-| `TTS_URL` | `https://tts.antoniogiordano.dev` | Base dell'API TTS HTTP (speed fisso 3) |
+| `TTS_URL` | `https://tts.antoniogiordano.dev` | Base dell'API TTS HTTP (speed fisso 2) |
 | `ELEVENLABS_API_KEY` | — | Audio `effects` |
 | `PORT` | `8787` | Porta interna |
 | `MAX_QUEUE` | `2` | Job in coda + in esecuzione |

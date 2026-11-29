@@ -226,17 +226,12 @@ soundpad/
 │   ├── card-selector.spec.js
 │   └── helpers/
 │       └── supabase-mock.js
-├── scripts/               # Asset generation scripts
-│   ├── generate-images.js
-│   ├── generate-sounds.js
-│   ├── generate-job-images.js
-│   ├── generate-music-images.js
-│   ├── generate-melodies.js
+├── scripts/               # CLI e script contenuti
+│   ├── upload-card.js     # CLI: cards/categories, upload, video
+│   ├── seed-public-card-content.js
 │   ├── generateStoryAssets.js
-│   ├── upload-card.js     # CLI: categorie, card, upload, video
-│   └── lib/
-│       ├── analyze.js     # Pipeline: audio → OCR → frame → comandi
-│       └── ocr.swift      # OCR etichette via macOS Vision
+│   ├── package.json
+│   └── package-lock.json
 ├── supabase-schema.sql    # Database schema
 ├── rollup.config.js       # Build configuration
 └── package.json
@@ -261,23 +256,8 @@ Automobile, Motocicletta, Bicicletta, Autobus, Camion, Trattore, Furgone, Ambula
 ### Generate Assets
 
 ```bash
-# Generate animal images (SVG)
-node scripts/generate-images.js
-
-# Generate job images
-node scripts/generate-job-images.js
-
-# Generate music images
-node scripts/generate-music-images.js
-
-# Generate melodies
-node scripts/generate-melodies.js
-
-# Generate story assets
+# Generate story assets (richiede GOOGLE_TTS_API_KEY e ffmpeg)
 node scripts/generateStoryAssets.js
-
-# Generate Italian TTS audio (requires macOS)
-node scripts/generate-sounds.js
 ```
 
 ### CLI contenuti (cards, categories)
@@ -319,13 +299,6 @@ SUPABASE_PASSWORD=*** node scripts/upload-card.js cards move \
 SUPABASE_PASSWORD=*** node scripts/upload-card.js cards move \
   --id <uuid_card> --to <uuid_categoria>
 
-# Analizza un video: trova i suoni, legge le etichette (OCR), estrae le
-# immagini e stampa i comandi di upload pronti da eseguire
-# CAT è già impostata da categories add; usa --category per sovrascriverla
-node scripts/upload-card.js analyze --input video.webm > upload.sh
-bash upload.sh
-# oppure: npm run --silent analyze -- --input video.webm > upload.sh
-
 # Rilascio locale passando direttamente il video (mp4, webm, mov…):
 # senza --image viene estratto il fotogramma centrale, quadrato 1024x1024
 node scripts/upload-card.js cards add --mode local \
@@ -351,7 +324,7 @@ l'immagine, quindi per una card "Banana" conviene
 mai pronunciato.
 
 La voce non usa più Google TTS: viene chiamata l'API HTTP configurata in
-`TTS_URL` (default `https://tts.antoniogiordano.dev`) con `speed=3` fisso.
+`TTS_URL` (default `https://tts.antoniogiordano.dev`) con `speed=2` fisso.
 In `--audio-mode effects` il nome della card viene comunque pronunciato da
 questa API e ElevenLabs genera solo l'effetto, accodato dopo la voce;
 `--seconds` limita il solo effetto, non la voce.
@@ -405,40 +378,10 @@ Opzioni: `--out <dir>` (default `./videos`), `--name <file>` (nome base, senza
 estensione), `--no-timestamp`, `--cards "A,B"` (nomi o UUID, l'ordine segue
 l'elenco), `--select-cards`, `--size WxH` (default `1080x1080`), `--fps 30`,
 `--order created|name`, `--audio-order name-first|sound-first`, `--gap <sec>`,
-`--voice <nome|FEMALE|MALE>`, `--lang it-IT`, `--limit <n>`, `--per-card`.
+`--limit <n>`, `--per-card`.
 
-Senza `--voice` viene scelta una voce casuale una sola volta e riusata per tutte
-le card, così il video resta coerente. Le card senza immagine o audio vengono
-saltate con un avviso.
-
-#### `analyze`: da video a comandi pronti
-
-Il comando `analyze` automatizza l'analisi del video:
-
-1. trova i segmenti audio con `ffmpeg silencedetect`
-2. legge le etichette mostrate nel video con OCR (macOS Vision)
-3. raggruppa i suoni per etichetta (gestisce clacson e campanelli)
-4. estrae e ritaglia un'immagine 1024×1024 per ogni veicolo
-5. stampa su **stdout** un comando `cards add` per ogni card
-
-I log e la tabella riepilogativa vanno su **stderr**, quindi l'output è
-redirigibile e direttamente eseguibile:
-
-```bash
-export SUPABASE_PASSWORD=***
-# CAT è già impostata da categories add; usa --category per sovrascriverla
-
-node scripts/upload-card.js analyze --input video.webm > upload.sh
-cat upload.sh     # controlla i comandi
-bash upload.sh
-```
-
-Opzioni principali: `--out <dir>` (default `<video>-cards`), `--category <uuid>`,
-`--frame-offset <sec>` (default 4), `--lang it|en`, `--no-ocr`, `--json`.
-
-L'OCR è opzionale: richiede macOS con Xcode Command Line Tools. Senza OCR
-(`--no-ocr` o sistema non macOS) i suoni vengono comunque rilevati e
-raggruppati, ma i nomi diventano `Veicolo 1`, `Veicolo 2`, ecc.
+La voce del nome usa sempre l'API TTS HTTP (`TTS_URL`, `speed=2`). Le card senza
+immagine o audio vengono saltate con un avviso.
 
 #### `cards list` e `cards move`: gestire le card esistenti
 
