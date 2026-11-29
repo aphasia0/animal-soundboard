@@ -36,6 +36,8 @@
   let resumeAfterHide = false;
   let previousHtmlBackground = '';
   let previousBodyBackground = '';
+  let previousThemeColor = '';
+  let themeMeta = null;
 
   $: currentDuration = DURATIONS.find((item) => item.id === durationId) || DURATIONS[1];
   $: countdown = formatTime(remaining);
@@ -47,6 +49,12 @@
     previousBodyBackground = document.body.style.background;
     document.documentElement.style.background = '#0f172a';
     document.body.style.background = '#0f172a';
+
+    // In standalone iOS la barra di stato usa theme-color: senza questo
+    // resterebbe blu sopra il cielo notturno.
+    themeMeta = document.querySelector('meta[name="theme-color"]');
+    previousThemeColor = themeMeta?.getAttribute('content') || '';
+    themeMeta?.setAttribute('content', '#0f172a');
 
     window.addEventListener('keydown', handleKeydown);
     document.addEventListener('visibilitychange', handleVisibility);
@@ -60,6 +68,7 @@
       engine = null;
       document.documentElement.style.background = previousHtmlBackground;
       document.body.style.background = previousBodyBackground;
+      themeMeta?.setAttribute('content', previousThemeColor || '#667eea');
     };
   });
 

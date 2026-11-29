@@ -6,7 +6,7 @@
  * Comandi:
  *   cards list        Elenca le card (id, nome, categoria, audio, immagine)
  *   cards add         Crea una card (audio WebM + immagine) da PROMPT o da VIDEO
- *   cards move        Sposta una o più card in un'altra categoria
+ *   cards move        Sposta card tra categorie personali o verso una pubblica
  *   cards delete      Elimina una card dal Database e dai bucket Storage
  *   cards video       Crea un video locale da una categoria Supabase
  *   categories list   Elenca le categorie dell'utente (id, icona, nome, n. card)
@@ -55,6 +55,7 @@
  */
 
 import { execSync, spawnSync } from "child_process";
+import { randomUUID } from "crypto";
 import {
   readFileSync,
   copyFileSync,
@@ -79,7 +80,14 @@ dotenv.config({ quiet: true });
 const CATEGORY_STATE_FILE = join(__dirname, "..", ".soundpad-cat.env");
 dotenv.config({ path: CATEGORY_STATE_FILE, quiet: true, override: true });
 
+// Categoria pubblica corrente per i comandi con --public.
+const PUBLIC_CATEGORY_STATE_FILE = join(__dirname, "..", ".soundpad-public-cat.env");
+dotenv.config({ path: PUBLIC_CATEGORY_STATE_FILE, quiet: true, override: true });
+
 function selectedCategoryRef(flags) {
+  if (flags.public) {
+    return flagValue(flags, "category") || process.env.PUBLIC_CAT || null;
+  }
   return flagValue(flags, "category") || process.env.CAT || null;
 }
 
@@ -92,6 +100,8 @@ const SUPABASE_ANON_KEY =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxrdnVycWlvamdhYmJ6dGtmamVvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTg5NzQyOTYsImV4cCI6MjA3NDU1MDI5Nn0.kI3-oq8WDi7WknWrPLejeLetmnXo0G-TMmKT3cDY-OE";
 const EMAIL = process.env.SUPABASE_EMAIL;
 const PASSWORD = process.env.SUPABASE_PASSWORD;
+// Solo per creare/eliminare contenuti pubblici: non va mai nel build frontend.
+const SERVICE_ROLE_KEY = cleanCredential(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const DEFAULT_EMOJI = "📁";
@@ -119,6 +129,7 @@ const IMAGE_CONTENT_TYPES = {
   webp: "image/webp",
   gif: "image/gif",
 };
+const SAFE_STORAGE_PATH = /^[-A-Za-z0-9_./]+$/;
 const SENSITIVE_LOG_KEYS = new Set([
   "elevenlabs-key",
   "elevenlabs-token",
@@ -223,6 +234,49 @@ function slugify(name) {
     .replace(/[^a-z0-9_]/g, "");
 }
 
+const RESERVED_PUBLIC_SLUGS = new Set([
+  "home",
+  "random",
+  "stories",
+  "gameshub",
+  "band",
+  "ascolta",
+  "calma",
+  "info",
+  "category",
+  "animals",
+  "work",
+  "people",
+  "vehicles",
+  "games",
+  "music",
+  "sentences",
+  "instruments",
+]);
+
+function normalizePublicSlug(value) {
+  const slug = String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!slug) throw new Error("--slug non contiene caratteri utilizzabili.");
+  if (RESERVED_PUBLIC_SLUGS.has(slug)) {
+    throw new Error(`--slug "${slug}" è riservato da una rotta dell'app.`);
+  }
+  return slug;
+}
+
+function parseSortOrder(value) {
+  if (value === null || value === undefined || value === "") return 0;
+  const number = Number(value);
+  if (!Number.isInteger(number)) {
+    throw new Error(`--sort-order non valido: ${value} (intero)`);
+  }
+  return number;
+}
+
 function parseUploadArgs(flags) {
   const prompt = flagValue(flags, "prompt") || flagValue(flags, "text");
   const additionalInfo =
@@ -264,6 +318,7 @@ function parseUploadArgs(flags) {
 
   return {
     mode: flagValue(flags, "mode") || "remote", // 'local' | 'remote'
+    public: Boolean(flags.public),
     prompt,
     additionalInfo,
     fullPrompt,
@@ -823,10 +878,21 @@ async function request(url, options = {}) {
 }
 
 function authHeaders(token) {
+  const isServiceRole = Boolean(SERVICE_ROLE_KEY) && token === SERVICE_ROLE_KEY;
   return {
-    apikey: SUPABASE_ANON_KEY,
+    apikey: isServiceRole ? SERVICE_ROLE_KEY : SUPABASE_ANON_KEY,
     Authorization: `Bearer ${token}`,
   };
+}
+
+function requireServiceRole() {
+  if (!SERVICE_ROLE_KEY) {
+    throw new Error(
+      "SUPABASE_SERVICE_ROLE_KEY mancante: serve per creare/eliminare contenuti pubblici. " +
+        "Passala solo nell'ambiente della shell, mai in .env o nel browser."
+    );
+  }
+  return SERVICE_ROLE_KEY;
 }
 
 async function login() {
@@ -873,6 +939,23 @@ async function apiGet(token, path) {
   } catch (err) {
     if (err instanceof HttpError) {
       throw new Error(`GET ${path} fallito: ${err.reason()}`);
+    }
+    throw err;
+  }
+}
+
+// I contenuti pubblici sono leggibili con la sola anon key, senza login utente.
+async function apiGetPublic(path) {
+  try {
+    return await request(`${SUPABASE_URL}/rest/v1/${path}`, {
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      },
+    });
+  } catch (err) {
+    if (err instanceof HttpError) {
+      throw new Error(`GET pubblico ${path} fallito: ${err.reason()}`);
     }
     throw err;
   }
@@ -1011,6 +1094,201 @@ async function fetchCards(token) {
   );
 }
 
+async function fetchPublicCategories() {
+  const categories = await apiGetPublic(
+    "soundpad_public_categories?select=id,slug,name,emoji,sort_order,created_at&order=sort_order.asc,created_at.asc"
+  );
+
+  const counts = {};
+  try {
+    const cards = await apiGetPublic("soundpad_public_cards?select=category_id");
+    for (const card of cards) {
+      counts[card.category_id] = (counts[card.category_id] || 0) + 1;
+    }
+  } catch (err) {
+    console.warn(`Avviso: conteggio card pubbliche non disponibile (${err.message})`);
+  }
+
+  return categories.map((category) => ({
+    ...category,
+    card_count: counts[category.id] || 0,
+    source: "public",
+  }));
+}
+
+async function fetchPublicCards() {
+  const cards = await apiGetPublic(
+    "soundpad_public_cards?select=id,name,category_id,image_url,sound_url,created_at&order=created_at.asc"
+  );
+  return cards.map((card) => ({ ...card, source: "public" }));
+}
+
+function listSourceFlags(flags) {
+  const showAll = Boolean(flags.all);
+  return {
+    showAll,
+    showPublic: Boolean(flags.public) || showAll,
+    showPrivate: !flags.public || showAll,
+  };
+}
+
+function encodeStoragePath(path) {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+function publicAssetUrl(bucket, path) {
+  return `${SUPABASE_URL}/storage/v1/object/public/${bucket}/${encodeStoragePath(path)}`;
+}
+
+function isEmojiOnly(value) {
+  if (typeof value !== "string" || !value || value.trim() !== value) return false;
+  const segments = Array.from(
+    new Intl.Segmenter("it", { granularity: "grapheme" }).segment(value)
+  );
+  return (
+    segments.length === 1 &&
+    (/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(value) ||
+      /^[#*0-9]\uFE0F?\u20E3$/u.test(value))
+  );
+}
+
+function emojiSvg(emoji) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" rx="64" fill="#ffffff"/>
+  <text x="512" y="500" text-anchor="middle" dominant-baseline="central"
+    font-family="Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif"
+    font-size="700">${emoji}</text>
+</svg>
+`;
+}
+
+function planPublicAsset({ rawUrl, bucket, owner, cardId, allowEmoji = false }) {
+  if (allowEmoji && isEmojiOnly(rawUrl)) {
+    const targetPath = `public/${cardId}/emoji.svg`;
+    return {
+      bucket,
+      sourcePath: null,
+      targetPath,
+      sourceUrl: null,
+      targetUrl: publicAssetUrl(bucket, targetPath),
+      emoji: rawUrl,
+      generated: {
+        body: Buffer.from(emojiSvg(rawUrl)),
+        contentType: "image/svg+xml; charset=utf-8",
+      },
+    };
+  }
+
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+    throw new Error(
+      `Valore ${bucket} vuoto o non testuale per la card ${cardId}.`
+    );
+  }
+
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    const preview = rawUrl.length > 240 ? `${rawUrl.slice(0, 240)}…` : rawUrl;
+    throw new Error(
+      `URL ${bucket} non valido per la card ${cardId}: ${JSON.stringify(preview)}.`
+    );
+  }
+
+  const projectOrigin = new URL(SUPABASE_URL).origin;
+  const prefix = `/storage/v1/object/public/${bucket}/`;
+  if (
+    url.origin !== projectOrigin ||
+    !url.pathname.startsWith(prefix) ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      `La card ${cardId} ha un URL non supportato per ${bucket}; ` +
+        `atteso ${projectOrigin}${prefix}${owner}/<file>.`
+    );
+  }
+
+  const sourcePath = decodeURIComponent(url.pathname.slice(prefix.length));
+  const ownerPrefix = `${owner}/`;
+  if (!sourcePath.startsWith(ownerPrefix) || !SAFE_STORAGE_PATH.test(sourcePath)) {
+    throw new Error(
+      `La card ${cardId} non usa il percorso semplice ${bucket}/${owner}/<file>.`
+    );
+  }
+
+  const previousPath = sourcePath.slice(ownerPrefix.length);
+  if (!previousPath || previousPath.includes("..") || previousPath.endsWith("/")) {
+    throw new Error(
+      `Percorso ${bucket} non valido per la card ${cardId}: ${sourcePath}`
+    );
+  }
+
+  const targetPath = `public/${cardId}/${previousPath}`;
+  return {
+    bucket,
+    sourcePath,
+    targetPath,
+    sourceUrl: publicAssetUrl(bucket, sourcePath),
+    targetUrl: publicAssetUrl(bucket, targetPath),
+  };
+}
+
+async function objectExists(url, token) {
+  const response = await fetch(url, {
+    method: "HEAD",
+    headers: authHeaders(token),
+  });
+  if (response.ok) return true;
+  if (response.status === 400 || response.status === 404) return false;
+  throw new Error(
+    `Controllo asset pubblico fallito (${response.status}): ${url}`
+  );
+}
+
+async function downloadAsset(url, token) {
+  const response = await fetch(url, { headers: authHeaders(token) });
+  if (!response.ok) {
+    throw new Error(`Download asset fallito (${response.status}): ${url}`);
+  }
+  return {
+    body: Buffer.from(await response.arrayBuffer()),
+    contentType: response.headers.get("content-type") || "application/octet-stream",
+  };
+}
+
+async function copyAssetToPublic(asset, token) {
+  if (await objectExists(asset.targetUrl, token)) return "presente";
+  const source = asset.generated || (await downloadAsset(asset.sourceUrl, token));
+  await uploadToStorage(
+    token,
+    asset.bucket,
+    asset.targetPath,
+    source.body,
+    source.contentType
+  );
+  return "copiato";
+}
+
+async function apiUpsert(token, table, row) {
+  try {
+    return await request(`${SUPABASE_URL}/rest/v1/${table}?on_conflict=id`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(token),
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates,return=representation",
+      },
+      body: JSON.stringify(row),
+    });
+  } catch (err) {
+    if (err instanceof HttpError) {
+      throw new Error(`UPSERT ${table} fallito: ${err.reason()}`);
+    }
+    throw err;
+  }
+}
+
 function cardCount(category) {
   return category.card_count ?? 0;
 }
@@ -1041,6 +1319,11 @@ function splitFlagList(value) {
 function resolveCategory(categories, ref, flagName) {
   const byId = categories.find((category) => category.id === ref);
   if (byId) return byId;
+
+  const bySlug = categories.find(
+    (category) => category.slug && category.slug === ref
+  );
+  if (bySlug) return bySlug;
 
   if (UUID_RE.test(ref)) {
     throw new Error(
@@ -1130,13 +1413,75 @@ async function runRemote({ audioWebm, imagePath, name, category }, connection = 
   console.log(`\nFatto (remoto)!`);
 }
 
+// ── Modalità remota pubblica (service_role) ──────────────────────────────────
+async function runRemotePublic({ audioWebm, imagePath, name, category }) {
+  const token = requireServiceRole();
+  const cardId = randomUUID();
+  const ts = Date.now();
+  const basePath = `public/${cardId}`;
+  const audioPath = `${basePath}/${ts}.webm`;
+
+  const imgExt = extname(imagePath).replace(".", "").toLowerCase() || "jpg";
+  const contentType = IMAGE_CONTENT_TYPES[imgExt] || "image/jpeg";
+  const imgPath = `${basePath}/${ts}.${imgExt}`;
+
+  let audioUploaded = false;
+  let imageUploaded = false;
+  try {
+    console.log(`Upload audio pubblico → card-sounds/${audioPath}`);
+    const soundUrl = await uploadToStorage(
+      token,
+      "card-sounds",
+      audioPath,
+      readFileSync(audioWebm),
+      "audio/webm"
+    );
+    audioUploaded = true;
+    console.log(`Audio URL: ${soundUrl}`);
+
+    console.log(`Upload immagine pubblica → card-images/${imgPath}`);
+    const imageUrl = await uploadToStorage(
+      token,
+      "card-images",
+      imgPath,
+      readFileSync(imagePath),
+      contentType
+    );
+    imageUploaded = true;
+    console.log(`Immagine URL: ${imageUrl}`);
+
+    console.log(
+      `Inserimento card pubblica "${name}" nella categoria ${category}...`
+    );
+    const card = await apiPost(token, "soundpad_public_cards", {
+      id: cardId,
+      category_id: category,
+      name,
+      image_url: imageUrl,
+      sound_url: soundUrl,
+    });
+    console.log(`✅ Card pubblica creata con successo:`, card);
+    console.log(`\nFatto (pubblico)!`);
+  } catch (err) {
+    console.warn("Pulizia degli asset pubblici dopo l'errore...");
+    if (audioUploaded) await deleteFromStorage(token, "card-sounds", audioPath);
+    if (imageUploaded) await deleteFromStorage(token, "card-images", imgPath);
+    throw err;
+  }
+}
+
 // ── Comando: cards add ────────────────────────────────────────────────────────
 async function runUpload(flags) {
   const args = parseUploadArgs(flags);
-  let { mode, prompt, fullPrompt, additionalInfo, audioMode, musicModel, seconds, geminiApiKey, elevenLabsApiKey, input, start, end, image, name, key, category, speechText } = args;
+  let { mode, public: publicTarget, prompt, fullPrompt, additionalInfo, audioMode, musicModel, seconds, geminiApiKey, elevenLabsApiKey, input, start, end, image, name, key, category, speechText } = args;
+
+  if (publicTarget && mode !== "remote") {
+    throw new Error("--public richiede --mode remote (i contenuti pubblici stanno su Supabase).");
+  }
 
   logParams("📋 Parametri upload:", {
     mode,
+    public: publicTarget,
     prompt,
     additionalInfo,
     fullPrompt,
@@ -1161,13 +1506,25 @@ async function runUpload(flags) {
   // Risolve il nome prima di generare audio/immagine: un refuso non deve
   // consumare chiamate AI. La connessione viene riusata da runRemote.
   let remoteConnection = null;
-  if (mode === "remote" && category && !UUID_RE.test(category)) {
-    remoteConnection = await connect();
-    const categories = await fetchCategories(remoteConnection.token);
-    const resolved = resolveCategory(categories, category, "--category");
-    category = resolved.id;
-    args.category = category;
-    console.log(`Categoria "${resolved.name}" → ${resolved.id}`);
+  if (mode === "remote" && category && (publicTarget || !UUID_RE.test(category))) {
+    if (publicTarget) {
+      const categories = await fetchPublicCategories();
+      const resolved = resolveCategory(categories, category, "--category");
+      category = resolved.id;
+      args.category = category;
+      console.log(`Categoria pubblica "${resolved.name}" → ${resolved.id}`);
+    } else {
+      remoteConnection = await connect();
+      const categories = await fetchCategories(remoteConnection.token);
+      const resolved = resolveCategory(categories, category, "--category");
+      category = resolved.id;
+      args.category = category;
+      console.log(`Categoria "${resolved.name}" → ${resolved.id}`);
+    }
+  }
+  if (publicTarget) {
+    // Fallisce prima di generare audio/immagine se manca la service_role.
+    requireServiceRole();
   }
 
   try {
@@ -1291,7 +1648,11 @@ async function runUpload(flags) {
     if (mode === "local") {
       await runLocal(args);
     } else if (mode === "remote") {
-      await runRemote(args, remoteConnection);
+      if (publicTarget) {
+        await runRemotePublic(args);
+      } else {
+        await runRemote(args, remoteConnection);
+      }
     } else {
       throw new Error(`--mode non valido: ${mode} (usa "local" o "remote")`);
     }
@@ -1307,9 +1668,23 @@ async function runUpload(flags) {
 
 // ── Comandi Categorie e Card ──────────────────────────────────────────────────
 async function runCategories(flags) {
-  const { token } = await connect();
-  console.error("Carico categorie...");
-  const categories = await fetchCategories(token);
+  const source = listSourceFlags(flags);
+  const categories = [];
+
+  if (source.showPrivate) {
+    const { token } = await connect();
+    console.error("Carico categorie personali...");
+    categories.push(
+      ...(await fetchCategories(token)).map((category) => ({
+        ...category,
+        source: "private",
+      }))
+    );
+  }
+  if (source.showPublic) {
+    console.error("Carico categorie pubbliche...");
+    categories.push(...(await fetchPublicCategories()));
+  }
 
   if (flags.json) {
     console.log(JSON.stringify(categories, null, 2));
@@ -1321,38 +1696,73 @@ async function runCategories(flags) {
     return;
   }
 
+  const showType = source.showPrivate && source.showPublic;
+  const showSlug = source.showPublic;
+  const typeWidth = 9; // "personale" / "pubblica"
   const nameWidth = Math.max(4, ...categories.map((c) => (c.name || "").length));
-  const header = [
-    "ID".padEnd(36),
-    "ICONA".padEnd(8),
-    "NOME".padEnd(nameWidth),
-    "CARD".padStart(5),
-  ].join("  ");
+  const slugWidth = Math.max(
+    4,
+    ...categories.map((c) => (c.slug || "-").length)
+  );
+
+  const headerParts = [];
+  if (showType) headerParts.push("TIPO".padEnd(typeWidth));
+  headerParts.push("ID".padEnd(36), "ICONA".padEnd(8), "NOME".padEnd(nameWidth));
+  if (showSlug) headerParts.push("SLUG".padEnd(slugWidth));
+  headerParts.push("CARD".padStart(5));
+  const header = headerParts.join("  ");
+
   console.log(`\n${header}`);
   console.log("-".repeat(header.length));
   for (const category of categories) {
-    console.log(
-      [
-        category.id.padEnd(36),
-        (category.emoji || DEFAULT_EMOJI).padEnd(8),
-        (category.name || "").padEnd(nameWidth),
-        String(cardCount(category)).padStart(5),
-      ].join("  ")
+    const rowParts = [];
+    if (showType) {
+      rowParts.push(
+        (category.source === "public" ? "pubblica" : "personale").padEnd(typeWidth)
+      );
+    }
+    rowParts.push(
+      category.id.padEnd(36),
+      (category.emoji || DEFAULT_EMOJI).padEnd(8),
+      (category.name || "").padEnd(nameWidth)
     );
+    if (showSlug) rowParts.push((category.slug || "-").padEnd(slugWidth));
+    rowParts.push(String(cardCount(category)).padStart(5));
+    console.log(rowParts.join("  "));
   }
   console.log(`\nTotale: ${categories.length} categorie`);
 }
 
 async function runCards(flags) {
-  const categoryRef = selectedCategoryRef(flags);
+  // cards list mostra sempre tutte le card: CAT resta il default solo per
+  // i comandi che modificano/creano contenuti (add, move, delete, video).
+  const categoryRef = flagValue(flags, "category");
+  const source = listSourceFlags(flags);
+  const categories = [];
+  const cards = [];
 
-  const { token } = await connect();
-  console.error("Carico categorie e card...");
-  const categories = await fetchCategories(token);
+  if (source.showPrivate) {
+    const { token } = await connect();
+    console.error("Carico categorie e card personali...");
+    categories.push(
+      ...(await fetchCategories(token)).map((category) => ({
+        ...category,
+        source: "private",
+      }))
+    );
+    cards.push(
+      ...(await fetchCards(token)).map((card) => ({ ...card, source: "private" }))
+    );
+  }
+  if (source.showPublic) {
+    console.error("Carico contenuti pubblici...");
+    categories.push(...(await fetchPublicCategories()));
+    cards.push(...(await fetchPublicCards()));
+  }
+
   const filter = categoryRef
     ? resolveCategory(categories, categoryRef, "--category")
     : null;
-  const cards = await fetchCards(token);
   const selected = filter
     ? cards.filter((card) => card.category_id === filter.id)
     : cards;
@@ -1366,6 +1776,7 @@ async function runCards(flags) {
       ...card,
       category_name: category ? category.name : null,
       category_emoji: category ? category.emoji || DEFAULT_EMOJI : null,
+      source: card.source || category?.source || "private",
     };
   });
 
@@ -1383,39 +1794,338 @@ async function runCards(flags) {
     return;
   }
 
+  const showType = source.showPrivate && source.showPublic;
+  const typeWidth = 9;
   const nameWidth = Math.max(4, ...rows.map((row) => (row.name || "").length));
   const categoryWidth = Math.max(
     4,
     ...rows.map((row) => (row.category_name || "").length)
   );
-  const header = [
+
+  const headerParts = [];
+  if (showType) headerParts.push("TIPO".padEnd(typeWidth));
+  headerParts.push(
     "ID".padEnd(36),
     "NOME".padEnd(nameWidth),
     "CATEGORIA".padEnd(categoryWidth + 3),
     "AUDIO",
-    "IMMAGINE",
-  ].join("  ");
+    "IMMAGINE"
+  );
+  const header = headerParts.join("  ");
 
   console.log(`\n${header}`);
   console.log("-".repeat(header.length + 30));
   for (const row of rows) {
-    console.log(
-      [
-        row.id.padEnd(36),
-        (row.name || "").padEnd(nameWidth),
-        `${row.category_emoji || DEFAULT_EMOJI} ${row.category_name || "?"}`.padEnd(
-          categoryWidth + 3
-        ),
-        row.sound_url ? "✓ Audio" : "✗ Audio",
-        row.image_url ? "✓ Immagine" : "✗ Immagine",
-      ].join("  ")
+    const rowParts = [];
+    if (showType) {
+      rowParts.push(
+        (row.source === "public" ? "pubblica" : "personale").padEnd(typeWidth)
+      );
+    }
+    rowParts.push(
+      row.id.padEnd(36),
+      (row.name || "").padEnd(nameWidth),
+      `${row.category_emoji || DEFAULT_EMOJI} ${row.category_name || "?"}`.padEnd(
+        categoryWidth + 3
+      ),
+      row.sound_url ? "✓ Audio" : "✗ Audio",
+      row.image_url ? "✓ Immagine" : "✗ Immagine"
     );
+    console.log(rowParts.join("  "));
   }
   console.log(`\nTotale: ${rows.length} card`);
 }
 
 // ── Comando: cards move (sposta card tra categorie) ───────────────────────────
+// Seleziona le card da spostare con gli stessi criteri di cards move.
+function selectCardsForMove({ cards, categories, ids, names, source }) {
+  const categoryById = new Map(categories.map((category) => [category.id, category]));
+  const cardById = new Map(cards.map((card) => [card.id, card]));
+  let candidates = [];
+  const unscopedMatches = new Map();
+
+  if (ids.length > 0) {
+    const missing = [];
+    for (const id of ids) {
+      const card = cardById.get(id);
+      if (card) candidates.push(card);
+      else missing.push(id);
+    }
+    if (missing.length > 0) {
+      throw new Error(`Card non trovate con ID:\n  ${missing.join("\n  ")}`);
+    }
+  } else if (names.length > 0) {
+    for (const name of names) {
+      const matches = cards.filter((card) => foldName(card.name) === foldName(name));
+      const scoped = source
+        ? matches.filter((card) => card.category_id === source.id)
+        : matches;
+
+      if (matches.length === 0) {
+        throw new Error(`Nessuna card trovata con nome "${name}".`);
+      }
+      if (scoped.length === 0) {
+        throw new Error(
+          `La card "${name}" non è in ${describeCategory(source)}. Si trova in:\n` +
+            matches
+              .map((card) => {
+                const category = categoryById.get(card.category_id);
+                return `  ${card.id}  "${card.name}" in ${
+                  category ? describeCategory(category) : card.category_id
+                }`;
+              })
+              .join("\n")
+        );
+      }
+      if (scoped.length > 1) {
+        throw new Error(
+          `Più card si chiamano "${name}" nella stessa categoria:\n` +
+            scoped.map((card) => `  ${card.id}  "${card.name}"`).join("\n") +
+            "\nUsa --id <uuid> per scegliere quella giusta."
+        );
+      }
+      if (!source && matches.length > 1) {
+        unscopedMatches.set(name, matches);
+      }
+      candidates.push(scoped[0]);
+    }
+
+    if (unscopedMatches.size > 0) {
+      const lines = [];
+      for (const [name, matches] of unscopedMatches) {
+        lines.push(`"${name}":`);
+        for (const card of matches) {
+          const category = categoryById.get(card.category_id);
+          lines.push(
+            `  ${card.id}  in ${category ? describeCategory(category) : card.category_id}`
+          );
+        }
+      }
+      throw new Error(
+        "Alcune card con lo stesso nome esistono in più categorie. " +
+          "Aggiungi --from <categoria> per disambiguare:\n" +
+          lines.join("\n")
+      );
+    }
+  } else {
+    if (!source) {
+      throw new Error("--all richiede --from <categoria>.");
+    }
+    candidates = cards.filter((card) => card.category_id === source.id);
+  }
+
+  return candidates;
+}
+
+// Sposta card personali in una categoria pubblica: copia gli asset sotto
+// public/<card_uuid>/, inserisce/aggiorna soundpad_public_cards e rimuove le
+// righe personali. I vecchi asset <user_id>/ restano nel bucket.
+async function runMoveCardToPublic(flags) {
+  const toRef = flagValue(flags, "to") || flagValue(flags, "destination");
+  const fromRef = flagValue(flags, "from") || flagValue(flags, "source");
+  const moveAll = Boolean(flags.all);
+  const dryRun = Boolean(flags["dry-run"]);
+  const jsonOutput = Boolean(flags.json);
+  const info = jsonOutput ? console.error : console.log;
+
+  const ids = [
+    ...splitFlagList(flagValue(flags, "id")),
+    ...splitFlagList(flagValue(flags, "ids")),
+  ];
+  const names = [
+    ...splitFlagList(flagValue(flags, "name")),
+    ...splitFlagList(flagValue(flags, "names")),
+  ];
+
+  if (!toRef) {
+    throw new Error("Parametro mancante: --to <uuid|slug|nome categoria pubblica>");
+  }
+  if (moveAll && (ids.length > 0 || names.length > 0)) {
+    throw new Error(
+      "Usa --all da solo, oppure --id/--ids/--name/--names per scegliere le card."
+    );
+  }
+  if (!moveAll && ids.length === 0 && names.length === 0) {
+    throw new Error(
+      "Indica le card da spostare: --id <uuid>, --ids <uuid1,uuid2>, " +
+        '--name "Leone", --names "Leone,Gatto", oppure --all --from <categoria>.'
+    );
+  }
+  if (moveAll && !fromRef) {
+    throw new Error(
+      "--all richiede --from <categoria>: sposterebbe tutte le card dell'utente."
+    );
+  }
+
+  const { token, userId } = await connect();
+  console.error("Carico categorie personali e card...");
+  const privateCategories = await fetchCategories(token);
+  const source = fromRef
+    ? resolveCategory(privateCategories, fromRef, "--from")
+    : null;
+  const cards = await fetchCards(token);
+  let candidates = selectCardsForMove({
+    cards,
+    categories: privateCategories,
+    ids,
+    names,
+    source,
+  });
+
+  if (source) {
+    const outside = candidates.filter((card) => card.category_id !== source.id);
+    if (outside.length > 0) {
+      throw new Error(
+        `Queste card non sono in ${describeCategory(source)}:\n` +
+          outside.map((card) => `  ${card.id}  "${card.name}"`).join("\n")
+      );
+    }
+  }
+
+  candidates = [...new Map(candidates.map((card) => [card.id, card])).values()];
+  if (candidates.length === 0) {
+    info("\nNessuna card da spostare.");
+    if (jsonOutput) {
+      console.log(JSON.stringify({ destination: toRef, moved: [], failed: [] }, null, 2));
+    }
+    return;
+  }
+
+  console.error("Carico categorie pubbliche...");
+  const publicCategories = await fetchPublicCategories();
+  const destination = resolveCategory(publicCategories, toRef, "--to");
+
+  const categoryById = new Map(
+    privateCategories.map((category) => [category.id, category])
+  );
+  const plans = candidates.map((card) => ({
+    card,
+    image: planPublicAsset({
+      rawUrl: card.image_url,
+      bucket: "card-images",
+      owner: userId,
+      cardId: card.id,
+      allowEmoji: true,
+    }),
+    sound: planPublicAsset({
+      rawUrl: card.sound_url,
+      bucket: "card-sounds",
+      owner: userId,
+      cardId: card.id,
+    }),
+  }));
+
+  info(
+    `\nSposto ${plans.length} card verso la categoria pubblica ${describeCategory(destination)}:`
+  );
+  for (const plan of plans) {
+    const category = categoryById.get(plan.card.category_id);
+    info(
+      `  - "${plan.card.name}" (${plan.card.id})  ${
+        category ? `da ${describeCategory(category)}` : "categoria sconosciuta"
+      }`
+    );
+    for (const asset of [plan.image, plan.sound]) {
+      const sourceLabel = asset.emoji
+        ? `emoji ${asset.emoji} (SVG)`
+        : asset.sourcePath;
+      info(`      ${asset.bucket}: ${sourceLabel} -> ${asset.targetPath}`);
+    }
+  }
+
+  if (dryRun) {
+    if (jsonOutput) {
+      console.log(
+        JSON.stringify(
+          {
+            dryRun: true,
+            destination,
+            cards: plans.map(({ card, image, sound }) => ({
+              id: card.id,
+              name: card.name,
+              from_category_id: card.category_id,
+              image: { targetPath: image.targetPath, targetUrl: image.targetUrl },
+              sound: { targetPath: sound.targetPath, targetUrl: sound.targetUrl },
+            })),
+          },
+          null,
+          2
+        )
+      );
+    } else {
+      console.log("\n[Dry run] Nessuna modifica eseguita su DB e Storage.");
+    }
+    return;
+  }
+
+  const serviceToken = requireServiceRole();
+  const moved = [];
+  const failed = [];
+
+  for (const plan of plans) {
+    try {
+      const imageResult = await copyAssetToPublic(plan.image, serviceToken);
+      const soundResult = await copyAssetToPublic(plan.sound, serviceToken);
+      await apiUpsert(serviceToken, "soundpad_public_cards", {
+        id: plan.card.id,
+        category_id: destination.id,
+        name: plan.card.name,
+        image_url: plan.image.targetUrl,
+        sound_url: plan.sound.targetUrl,
+        created_at: plan.card.created_at,
+      });
+      await apiDelete(
+        serviceToken,
+        `user_cards?id=eq.${encodeURIComponent(plan.card.id)}`
+      );
+      moved.push(plan.card);
+      info(
+        `  ✅ "${plan.card.name}" pubblicata (asset: ${imageResult}, ${soundResult}).`
+      );
+    } catch (err) {
+      failed.push({ card: plan.card, message: err.message });
+      console.warn(`  ⚠️  Salto "${plan.card.name}": ${err.message}`);
+    }
+  }
+
+  if (failed.length > 0) {
+    console.warn(`\n⚠️  Card non spostate (${failed.length}):`);
+    for (const failure of failed) {
+      console.warn(`  - "${failure.card.name}": ${failure.message}`);
+    }
+  }
+  info(
+    `\nRiepilogo: ${moved.length} card spostate in pubblico, ${failed.length} fallite.`
+  );
+
+  if (jsonOutput) {
+    console.log(
+      JSON.stringify(
+        {
+          destination,
+          moved: moved.map((card) => ({ id: card.id, name: card.name })),
+          failed: failed.map((failure) => ({
+            id: failure.card.id,
+            name: failure.card.name,
+            error: failure.message,
+          })),
+        },
+        null,
+        2
+      )
+    );
+  }
+
+  if (moved.length === 0) {
+    throw new Error("Nessuna card è stata spostata in pubblico.");
+  }
+}
+
 async function runMoveCard(flags) {
+  if (flags.public) {
+    return runMoveCardToPublic(flags);
+  }
+
   const toRef = flagValue(flags, "to") || flagValue(flags, "destination");
   const fromRef = flagValue(flags, "from") || flagValue(flags, "source");
   const moveAll = Boolean(flags.all);
@@ -1690,6 +2400,7 @@ async function runMoveCard(flags) {
 async function runDeleteCard(flags) {
   const cardId = flagValue(flags, "id");
   const cardName = flagValue(flags, "name");
+  const publicTarget = Boolean(flags.public);
   const categoryRef = selectedCategoryRef(flags);
   const deleteAll = Boolean(flags.all);
   const dryRun = Boolean(flags["dry-run"]);
@@ -1700,14 +2411,27 @@ async function runDeleteCard(flags) {
     );
   }
 
-  const { token } = await connect();
-  console.error("Carico categorie e card...");
-  const categories = await fetchCategories(token);
+  let token;
+  let categories;
+  let cards;
+  let table;
+  if (publicTarget) {
+    token = dryRun ? SUPABASE_ANON_KEY : requireServiceRole();
+    console.error("Carico categorie e card pubbliche...");
+    categories = await fetchPublicCategories();
+    cards = await fetchPublicCards();
+    table = "soundpad_public_cards";
+  } else {
+    ({ token } = await connect());
+    console.error("Carico categorie e card...");
+    categories = await fetchCategories(token);
+    cards = await fetchCards(token);
+    table = "user_cards";
+  }
+
   const filterCategory = categoryRef
     ? resolveCategory(categories, categoryRef, "--category")
     : null;
-
-  const cards = await fetchCards(token);
   let candidates = [];
 
   if (cardId) {
@@ -1775,20 +2499,65 @@ async function runDeleteCard(flags) {
     }
 
     // 3. Database record deletion
-    console.log(`  🗑️  Cancellazione record dal database user_cards...`);
-    await apiDelete(token, `user_cards?id=eq.${encodeURIComponent(card.id)}`);
+    console.log(`  🗑️  Cancellazione record dal database ${table}...`);
+    await apiDelete(token, `${table}?id=eq.${encodeURIComponent(card.id)}`);
     console.log(`  ✅ Card "${card.name}" eliminata con successo da DB e Storage!`);
   }
 
   console.log(`\nOperazione completata: ${candidates.length} card eliminate.`);
 }
 
+async function runCreatePublicCategory(flags, name, emoji) {
+  const token = requireServiceRole();
+  const rawSlug = flagValue(flags, "slug");
+  const slug = rawSlug === null ? null : normalizePublicSlug(rawSlug);
+  const sortOrder = parseSortOrder(flagValue(flags, "sort-order"));
+
+  console.error(`Creazione categoria pubblica "${name}" ${emoji}...`);
+  const [category] = await apiPost(token, "soundpad_public_categories", {
+    name,
+    emoji,
+    slug,
+    sort_order: sortOrder,
+  });
+
+  process.env.PUBLIC_CAT = category.id;
+  writeFileSync(PUBLIC_CATEGORY_STATE_FILE, `PUBLIC_CAT=${category.id}\n`);
+  console.error(
+    `PUBLIC_CAT=${category.id} salvata in ${PUBLIC_CATEGORY_STATE_FILE}`
+  );
+
+  if (flags.export) {
+    console.log(`export PUBLIC_CAT=${category.id}`);
+    return;
+  }
+
+  if (flags.json) {
+    console.log(JSON.stringify(category, null, 2));
+    return;
+  }
+
+  console.log(`\nCategoria pubblica creata!`);
+  console.log(`  ID:    ${category.id}`);
+  console.log(`  Nome:  ${category.emoji} ${category.name}`);
+  console.log(`  Slug:  ${category.slug || "-"}`);
+  console.log(
+    `\nPUBLIC_CAT=${category.id} impostata per i comandi con --public.`
+  );
+  console.log(`Per esportarla anche in questa shell: export PUBLIC_CAT=${category.id}`);
+}
+
 async function runCreateCategory(flags) {
+  const publicTarget = Boolean(flags.public);
   const name = flagValue(flags, "name");
   const emoji = flagValue(flags, "emoji") || DEFAULT_EMOJI;
 
   if (!name || !name.trim()) {
     throw new Error('Parametro mancante: --name "Nome categoria"');
+  }
+
+  if (publicTarget) {
+    return runCreatePublicCategory(flags, name.trim(), emoji);
   }
 
   const { token, userId } = await connect();
@@ -1820,6 +2589,95 @@ async function runCreateCategory(flags) {
   console.log(`  Nome:  ${category.emoji} ${category.name}`);
   console.log(`\nCAT=${category.id} impostata automaticamente per i prossimi comandi.`);
   console.log(`Per esportarla anche in questa shell: export CAT=${category.id}`);
+}
+
+// ── Comando: categories delete (solo contenuti pubblici) ─────────────────────
+async function runDeleteCategory(flags) {
+  if (!flags.public) {
+    throw new Error(
+      "categories delete è disponibile solo con --public; la cancellazione " +
+        "delle categorie personali non è supportata."
+    );
+  }
+
+  const targetRef =
+    flagValue(flags, "id") ||
+    flagValue(flags, "slug") ||
+    flagValue(flags, "name") ||
+    process.env.PUBLIC_CAT;
+  if (!targetRef) {
+    throw new Error(
+      "Indica la categoria pubblica: --id <uuid>, --name \"Nome\" oppure --slug <slug>."
+    );
+  }
+
+  const dryRun = Boolean(flags["dry-run"]);
+  const force = Boolean(flags.force);
+  const categories = await fetchPublicCategories();
+  const category = resolveCategory(categories, targetRef, "--id/--name/--slug");
+  const cards = (await fetchPublicCards()).filter(
+    (card) => card.category_id === category.id
+  );
+
+  console.log(`\nCategoria pubblica: ${describeCategory(category)}`);
+  console.log(`Slug: ${category.slug || "-"}`);
+  console.log(`Card contenute: ${cards.length}`);
+
+  if (dryRun) {
+    for (const card of cards) {
+      console.log(`  - [${card.id}] "${card.name}"`);
+      if (card.image_url) console.log(`    Immagine: ${card.image_url}`);
+      if (card.sound_url) console.log(`    Audio:    ${card.sound_url}`);
+    }
+    if (cards.length > 0 && !force) {
+      console.log(
+        `\n⚠️  Senza --force la categoria non verrebbe eliminata: contiene ${cards.length} card.`
+      );
+    }
+    console.log("\n[Dry run] Nessuna modifica eseguita su DB e Storage.");
+    return;
+  }
+
+  if (cards.length > 0 && !force) {
+    throw new Error(
+      `La categoria contiene ${cards.length} card. ` +
+        "Passa --force per eliminarle insieme alla categoria."
+    );
+  }
+
+  const token = requireServiceRole();
+
+  for (const card of cards) {
+    if (card.image_url && card.image_url.includes("/card-images/")) {
+      const imgPath = card.image_url.split("/card-images/")[1];
+      if (imgPath) {
+        console.log(`  🗑️  Cancellazione immagine: card-images/${imgPath}`);
+        await deleteFromStorage(token, "card-images", imgPath);
+      }
+    }
+    if (card.sound_url && card.sound_url.includes("/card-sounds/")) {
+      const sndPath = card.sound_url.split("/card-sounds/")[1];
+      if (sndPath) {
+        console.log(`  🗑️  Cancellazione audio: card-sounds/${sndPath}`);
+        await deleteFromStorage(token, "card-sounds", sndPath);
+      }
+    }
+  }
+
+  console.log(`\n🗑️  Eliminazione categoria pubblica ${describeCategory(category)}...`);
+  await apiDelete(
+    token,
+    `soundpad_public_categories?id=eq.${encodeURIComponent(category.id)}`
+  );
+
+  if (process.env.PUBLIC_CAT === category.id) {
+    try { unlinkSync(PUBLIC_CATEGORY_STATE_FILE); } catch {}
+    delete process.env.PUBLIC_CAT;
+  }
+
+  console.log(
+    `\nOperazione completata: categoria e ${cards.length} card eliminate.`
+  );
 }
 
 // ── Comando: cards video (categoria Supabase → video locale) ──────────────────
@@ -2367,17 +3225,18 @@ Uso:
 Comandi disponibili:
   cards list        Elenca le card (default se scrivi solo "cards")
   cards add         Crea una card da prompt, video, audio o immagine
-  cards move        Sposta una o più card in un'altra categoria
+  cards move        Sposta card tra categorie personali o verso una pubblica
   cards delete      Elimina una card da DB e Storage
   cards video       Crea un video locale da una categoria Supabase
   categories list   Elenca le categorie (default se scrivi solo "categories")
   categories add    Crea una nuova categoria e imposta CAT
+  categories delete Elimina una categoria pubblica (solo con --public)
   help              Mostra questo manuale d'aiuto
 
 Alias:
   cards ls / cards rm / cards mv / cards create / cards upload
-  categories ls / categories create
-  upload, move-card, delete-card, create-category, list-cards, list-categories
+  categories ls / categories create / categories rm
+  upload, move-card, delete-card, create-category, delete-category, list-cards, list-categories
 
 ────────────────────────────────────────────────────────────────────────────────
 ESEMPI PER OGNI COMANDO
@@ -2389,6 +3248,10 @@ ESEMPI PER OGNI COMANDO
 
   # Stampa in formato JSON
   SUPABASE_PASSWORD=*** node upload-card.js categories list --json
+
+  # Solo categorie pubbliche (usa la anon key, senza login) o tutte:
+  node upload-card.js categories list --public
+  node upload-card.js categories list --all
 
 2. Comando: categories add (Creazione categoria)
   # Crea una nuova categoria specificando nome ed emoji.
@@ -2402,6 +3265,14 @@ ESEMPI PER OGNI COMANDO
   # Imposta CAT anche nella shell corrente (eval):
   eval "$(SUPABASE_PASSWORD=*** node upload-card.js categories add --name "Natura" --export)"
 
+  # Categoria pubblica (richiede SUPABASE_SERVICE_ROLE_KEY):
+  SUPABASE_SERVICE_ROLE_KEY=*** node upload-card.js categories add --public \\
+    --name "Cucina" --emoji "🍳" --slug cucina --sort-order 10
+  SUPABASE_SERVICE_ROLE_KEY=*** node upload-card.js categories delete --public \\
+    --slug cucina --dry-run
+  SUPABASE_SERVICE_ROLE_KEY=*** node upload-card.js categories delete --public \\
+    --slug cucina --force
+
 3. Comando: cards list (Elenco card)
   # Elenca tutte le card dell'utente in tutte le categorie
   SUPABASE_PASSWORD=*** node upload-card.js cards list
@@ -2409,6 +3280,10 @@ ESEMPI PER OGNI COMANDO
   # Elenca le card di una specifica categoria (per nome o UUID)
   SUPABASE_PASSWORD=*** node upload-card.js cards list --category "Animali"
   SUPABASE_PASSWORD=*** node upload-card.js cards list --category <uuid_categoria|nome> --json
+
+  # Solo card pubbliche (anon key, senza login) oppure personali + pubbliche:
+  node upload-card.js cards list --public
+  node upload-card.js cards list --all
 
 4. Comando: cards move (Sposta card tra categorie)
   # Sposta una card per nome (confronto senza maiuscole/accenti)
@@ -2435,6 +3310,14 @@ ESEMPI PER OGNI COMANDO
   SUPABASE_PASSWORD=*** node upload-card.js cards move \\
     --names "Leone,Tigre" --to "Animali" --dry-run
 
+  # Sposta una card personale in una categoria pubblica (service role):
+  SUPABASE_PASSWORD=*** SUPABASE_SERVICE_ROLE_KEY=*** \
+    node upload-card.js cards move --public \\
+    --name "Michelino" --to animals --dry-run
+  SUPABASE_PASSWORD=*** SUPABASE_SERVICE_ROLE_KEY=*** \
+    node upload-card.js cards move --public \\
+    --name "Michelino" --to animals
+
 5. Comando: cards delete (Eliminazione card da DB e Storage)
   # Elimina una card per ID (rimuove il record da DB e i file da card-images/card-sounds)
   SUPABASE_PASSWORD=*** node upload-card.js cards delete --id <uuid_card>
@@ -2447,6 +3330,12 @@ ESEMPI PER OGNI COMANDO
 
   # Elimina tutte le card corrispondenti a quel nome
   SUPABASE_PASSWORD=*** node upload-card.js cards delete --name "Gatto" --all
+
+  # Card pubblica (richiede SUPABASE_SERVICE_ROLE_KEY):
+  SUPABASE_SERVICE_ROLE_KEY=*** node upload-card.js cards delete --public \\
+    --name "Leone" --category animals --dry-run
+  SUPABASE_SERVICE_ROLE_KEY=*** node upload-card.js cards delete --public \\
+    --name "Leone" --category animals
 
 6. Comando: cards add (Creazione e caricamento card)
   # A) Da PROMPT con AI (voce TTS HTTP + Immagine Nano Banana):
@@ -2489,6 +3378,11 @@ ESEMPI PER OGNI COMANDO
     --input audio.m4a --start 0 --end 15 \\
     --image foto.jpg --name "Leone" --category <uuid_categoria|nome>
 
+  # G) Card pubblica in una categoria pubblica (service role):
+  GEMINI_API_KEY=*** SUPABASE_SERVICE_ROLE_KEY=*** node upload-card.js cards add --public \\
+    --name "Fragola" --prompt "una fragola matura su un tavolo bianco" \\
+    --category frutta
+
 7. Comando: cards video (Video locale da una categoria Supabase)
   # Scarica tutte le card della categoria, genera il TTS del nome e monta
   # per ogni card: immagine fissa + [TTS nome][audio della card].
@@ -2525,26 +3419,44 @@ ESEMPI PER OGNI COMANDO
 PARAMETRI D'AMBIENTE E FLAG GLOBALI
 ────────────────────────────────────────────────────────────────────────────────
 Variabili d'ambiente:
+  SUPABASE_URL        URL del progetto Supabase
+  SUPABASE_ANON_KEY   Chiave anon per i contenuti pubblici (lettura senza login)
   SUPABASE_PASSWORD   Password dell'account Supabase (richiesta per comandi remoti)
   SUPABASE_EMAIL      Email dell'account Supabase
+  SUPABASE_SERVICE_ROLE_KEY  Solo per creare/eliminare contenuti pubblici; mai nel browser
   GEMINI_API_KEY      API key AI Studio per immagini Nano Banana e musica Lyria
   TTS_URL             Base dell'API TTS HTTP [default: https://tts.antoniogiordano.dev]
   ELEVENLABS_API_KEY  API Key ElevenLabs per --audio-mode effects
   ELEVENLABS_TOKEN    Alias supportato per ELEVENLABS_API_KEY
-  CAT                 Categoria corrente, impostata da categories add
+  CAT                 Categoria corrente per add/move/delete/video (non per cards list)
 
 Flag cards list:
-  --category <uuid|nome>    Filtra le card per categoria
+  --category <uuid|nome>    Filtra le card per categoria (accetta anche slug pubblico)
+  --public                  Mostra solo le card pubbliche (senza login)
+  --all                     Mostra card personali e pubbliche
   --json                    Stampa in JSON
 
 Flag categories list:
+  --public                  Mostra solo le categorie pubbliche (senza login)
+  --all                     Mostra categorie personali e pubbliche
   --json                    Stampa in JSON
 
 Flag categories add:
   --name "Nome"             Nome della categoria (obbligatorio)
   --emoji <emoji>           Emoji della categoria [default: 📁]
-  --export                  Stampa export CAT=... per la shell corrente
+  --public                  Crea in soundpad_public_categories (service role)
+  --slug <slug>             Slug pubblico, normalizzato in minuscolo
+  --sort-order <n>          Ordinamento pubblico [default: 0]
+  --export                  Stampa export CAT=... (o PUBLIC_CAT=... con --public)
   --json                    Stampa la categoria creata in JSON
+
+Flag categories delete:
+  --public                  Obbligatorio: elimina una categoria pubblica
+  --id <uuid>               Categoria per UUID
+  --slug <slug>             Categoria per slug pubblico
+  --name "Nome"             Categoria per nome
+  --force                   Elimina anche le card e i loro asset
+  --dry-run                 Mostra cosa verrebbe eliminato senza eseguire
 
 Flag cards add:
   --prompt <testo>          Titolo/messaggio principale della card (es. "Gatto")
@@ -2556,6 +3468,7 @@ Flag cards add:
   --name <nome>             Nome della card (default: testo del prompt)
   --category <uuid|nome>    UUID (per remoto) o cartella public/ (per locale) [default: CAT]
   --mode remote|local       remote (upload Supabase) o local (salva in public/)
+  --public                  Crea nella tabella pubblica con SUPABASE_SERVICE_ROLE_KEY
 
 Log diagnostici:
   Richieste HTTP, parametri Google/ElevenLabs/TTS/Supabase e comandi ffmpeg sono stampati su stderr.
@@ -2569,6 +3482,8 @@ Flag cards move:
   --name "Nome"             Sposta una card per nome
   --names "A,B,C"           Sposta più card per nome (separati da virgola)
   --all                     Sposta tutte le card di --from
+  --public                  Destinazione pubblica: copia asset in public/<card_uuid>/,
+                            inserisce in soundpad_public_cards e rimuove la card personale
   --dry-run                 Mostra cosa verrebbe spostato senza modificare nulla
   --json                    Stampa l'esito (o il piano) in JSON
 
@@ -2576,6 +3491,7 @@ Flag cards delete:
   --id <uuid>               ID della card da cancellare
   --name "Nome"             Nome della card da cancellare
   --category <uuid|nome>    Filtra per categoria se ci sono più card con lo stesso nome
+  --public                  Elimina da soundpad_public_cards (service role)
   --all                     Cancella tutte le card trovate con quel nome
   --dry-run                 Mostra cosa verrebbe cancellato senza eseguire
 
@@ -2629,6 +3545,9 @@ const COMMAND_GROUPS = {
       ls: "categories-list",
       add: "categories-add",
       create: "categories-add",
+      delete: "categories-delete",
+      rm: "categories-delete",
+      remove: "categories-delete",
       help: "help",
     },
   },
@@ -2650,6 +3569,8 @@ const LEGACY_COMMAND_ALIASES = {
   "list-categories": "categories-list",
   "add-category": "categories-add",
   "create-category": "categories-add",
+  "delete-category": "categories-delete",
+  "remove-category": "categories-delete",
   "make-video": "video",
   "category-video": "video",
   video: "video",
@@ -2715,6 +3636,9 @@ async function main() {
       break;
     case "categories-add":
       await runCreateCategory(flags);
+      break;
+    case "categories-delete":
+      await runDeleteCategory(flags);
       break;
     case "video":
       await runVideo(flags);

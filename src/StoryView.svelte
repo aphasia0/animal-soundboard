@@ -13,11 +13,25 @@
     let audioEl;
     let isPlaying = false;
     let showText = true;
+    let themeMeta = null;
+    let previousThemeColor = "";
+    let previousHtmlBackground = "";
+    let previousBodyBackground = "";
 
     // We start at chunk 0, paused.
     $: currentChunk = story.chunks[currentIndex];
 
     onMount(() => {
+        // La storia è full-bleed: anche la barra di stato iOS deve essere scura,
+        // altrimenti sopra la foto compare una fascia blu.
+        themeMeta = document.querySelector('meta[name="theme-color"]');
+        previousThemeColor = themeMeta?.getAttribute("content") || "";
+        themeMeta?.setAttribute("content", "#000000");
+        previousHtmlBackground = document.documentElement.style.background;
+        previousBodyBackground = document.body.style.background;
+        document.documentElement.style.background = "#000000";
+        document.body.style.background = "#000000";
+
         // Preload all chunk images and audio for smooth transitions
         if (story && story.chunks) {
             story.chunks.forEach((chunk) => {
@@ -42,6 +56,9 @@
             audioEl.pause();
             audioEl.currentTime = 0;
         }
+        themeMeta?.setAttribute("content", previousThemeColor || "#667eea");
+        document.documentElement.style.background = previousHtmlBackground;
+        document.body.style.background = previousBodyBackground;
     });
 
     function playCurrentChunk() {

@@ -296,6 +296,10 @@ Serve `ffmpeg` nel PATH e le dipendenze in `scripts/`
 SUPABASE_PASSWORD=*** node scripts/upload-card.js categories list
 SUPABASE_PASSWORD=*** node scripts/upload-card.js categories list --json
 
+# Solo categorie pubbliche (anon key, senza login) oppure tutte
+node scripts/upload-card.js categories list --public
+SUPABASE_PASSWORD=*** node scripts/upload-card.js categories list --all
+
 # Crea una categoria: il suo UUID viene salvato come CAT e usato
 # automaticamente dai comandi successivi (se --category è omesso)
 SUPABASE_PASSWORD=*** node scripts/upload-card.js categories add \
@@ -445,7 +449,17 @@ da usare con `cards move`.
 SUPABASE_PASSWORD=*** node scripts/upload-card.js cards list
 SUPABASE_PASSWORD=*** node scripts/upload-card.js cards list --category "Veicoli"
 SUPABASE_PASSWORD=*** node scripts/upload-card.js cards list --json
+
+# Contenuti pubblici: nessun login, basta la anon key già configurata
+node scripts/upload-card.js cards list --public
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards list --all
 ```
+
+`cards list` mostra tutte le card personali: `CAT` viene ignorata, a differenza
+di `cards add`, `cards move`, `cards delete` e `cards video`. Usa `--category`
+per filtrare. Con `--public` legge `soundpad_public_cards` e
+`soundpad_public_categories` usando la anon key, senza credenziali utente;
+`--all` unisce personali e pubbliche.
 
 `cards move` cambia la categoria di una o più card: aggiorna solo `category_id`,
 audio e immagine restano dove sono (nessun nuovo upload).
@@ -480,6 +494,53 @@ senza comando valgono come `cards add`:
 ```bash
 node scripts/upload-card.js --mode local --input ... --name ... --category ...
 ```
+
+#### Creare ed eliminare contenuti pubblici
+
+Le scritture pubbliche richiedono `SUPABASE_SERVICE_ROLE_KEY` (RLS non concede
+scrittura a `anon`/`authenticated`). Passala solo nell’ambiente della shell:
+non metterla in `.env`, nel browser o in file versionati.
+
+```bash
+export SUPABASE_SERVICE_ROLE_KEY=***
+
+# Categoria pubblica con slug (imposta anche PUBLIC_CAT)
+node scripts/upload-card.js categories add --public \
+  --name "Cucina" --emoji "🍳" --slug cucina --sort-order 10
+
+# Card pubblica: asset in public/<card_uuid>/..., riga in soundpad_public_cards
+node scripts/upload-card.js cards add --public \
+  --name "Fragola" --prompt "una fragola matura su un tavolo bianco" \
+  --category cucina
+
+# Sposta una card personale in pubblico: copia gli asset, scrive la riga
+# pubblica e rimuove quella personale (i vecchi asset <user_id>/ restano)
+node scripts/upload-card.js cards move --public \
+  --name "Michelino" --to animals --dry-run
+node scripts/upload-card.js cards move --public \
+  --name "Michelino" --to animals
+
+# Categoria personale intera: crea la pubblica e sposta tutte le sue card
+node scripts/upload-card.js categories add --public \
+  --name "Cucina" --emoji "🍳" --slug cucina
+node scripts/upload-card.js cards move --public \
+  --all --from "Cucina" --to cucina
+
+# Anteprima e cancellazione di una card pubblica
+node scripts/upload-card.js cards delete --public \
+  --name "Fragola" --category cucina --dry-run
+node scripts/upload-card.js cards delete --public \
+  --name "Fragola" --category cucina
+
+# Cancellazione categoria pubblica: --force elimina anche card e asset
+node scripts/upload-card.js categories delete --public --slug cucina --force --dry-run
+node scripts/upload-card.js categories delete --public --slug cucina --force
+```
+
+`categories add --public` salva `PUBLIC_CAT` in `.soundpad-public-cat.env`
+(gitignored), così `cards add --public` può omettere `--category`.
+`cards delete --public` e `cards move --public` accettano il dry-run senza
+service role; le operazioni reali richiedono la chiave.
 
 Aiuto completo: `node scripts/upload-card.js help`. Flag, prerequisiti e
 troubleshooting sono documentati nell'intestazione dello script. I path in

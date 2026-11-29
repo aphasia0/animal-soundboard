@@ -174,7 +174,7 @@ begin
     )
   ) then
     raise exception
-      'Manca almeno un asset sotto public/. Esegui prima scripts/migrate-user-card-assets-to-public.js con --apply e la stessa selezione category/private-category; nessun dato è stato modificato.';
+      'Manca almeno un asset sotto public/. Copia prima gli asset (es. node scripts/upload-card.js cards move --public); nessun dato è stato modificato.';
   end if;
 
   if exists (

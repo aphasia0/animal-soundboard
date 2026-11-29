@@ -70,6 +70,14 @@ test('exposes search metadata for the calm mode', async ({ page }) => {
   expect(await sitemap.text()).toContain('https://soundpad.antoniogiordano.dev/calma');
 });
 
+test('matches the iOS status bar color to the night sky', async ({ page }) => {
+  await page.goto('/calma');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0f172a');
+
+  await page.getByRole('button', { name: 'Indietro' }).click();
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#667eea');
+});
+
 test('fits the viewport without horizontal scroll', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/calma');

@@ -93,15 +93,17 @@
         flex-direction: column;
         align-items: center;
         justify-content: flex-start;
-        padding: clamp(0.6rem, 2vh, 2rem) clamp(0.6rem, 2vw, 2rem);
+        padding: 2rem;
         box-sizing: border-box;
-        position: relative;
     }
 
     .top-bar {
-        position: absolute;
-        top: clamp(0.5rem, 1.6vh, 1rem);
-        left: clamp(0.5rem, 2vw, 1rem);
+        position: fixed;
+        top: calc(1rem + env(safe-area-inset-top));
+        left: calc(1rem + env(safe-area-inset-left));
+        right: calc(1rem + env(safe-area-inset-right));
+        display: flex;
+        justify-content: space-between;
         z-index: 100;
     }
 
@@ -109,8 +111,8 @@
         background: rgba(255, 255, 255, 0.9);
         border: none;
         border-radius: 15px;
-        width: clamp(2.4rem, 5.5vh, 3.2rem);
-        height: clamp(2.4rem, 5.5vh, 3.2rem);
+        width: 3.2rem;
+        height: 3.2rem;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -127,9 +129,10 @@
 
     .title {
         color: white;
-        font-size: clamp(1.3rem, 3.4vh, 3rem);
+        font-size: 3rem;
         font-weight: bold;
-        margin: 0 0 clamp(0.5rem, 1.8vh, 1.5rem);
+        margin-top: 4rem;
+        margin-bottom: 1.5rem;
         text-shadow: 2px 2px 8px rgba(0, 0, 0, 0.3);
         text-align: center;
         flex-shrink: 0;
@@ -140,16 +143,17 @@
         min-height: 0;
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        grid-auto-rows: minmax(0, 1fr);
-        gap: clamp(0.5rem, 1.8vh, 2rem);
-        max-width: none;
+        grid-auto-rows: auto;
+        align-content: start;
+        gap: 2rem;
+        max-width: 900px;
         width: 100%;
     }
 
     .card {
         background: white;
         border: none;
-        border-radius: clamp(14px, 2.6vh, 24px);
+        border-radius: 24px;
         padding: 0;
         display: flex;
         flex-direction: column;
@@ -162,15 +166,12 @@
         box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
         overflow: hidden;
         min-height: 0;
-        height: 100%;
         user-select: none;
     }
-
     .card:global(.tap-pressed) {
         transform: scale(0.97);
         transition-duration: 90ms;
     }
-
     @media (hover: hover) and (pointer: fine) {
         .card:hover {
             transform: translateY(-8px) scale(1.015);
@@ -185,11 +186,11 @@
 
     .image-container {
         width: 100%;
-        flex: 1;
-        min-height: 0;
+        height: 180px;
         background: #f0f0f0;
         position: relative;
         overflow: hidden;
+        flex-shrink: 0;
     }
 
     .story-image {
@@ -205,7 +206,7 @@
     }
 
     .emoji-fallback {
-        font-size: 3rem;
+        font-size: 4rem;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -213,41 +214,102 @@
     }
 
     .card-info {
-        flex-shrink: 0;
-        padding: clamp(0.4rem, 1.4vh, 1.2rem);
+        padding: 1.5rem;
         display: flex;
         flex-direction: column;
         align-items: center;
     }
 
     .name {
-        font-size: clamp(0.9rem, 2.2vh, 1.5rem);
+        font-size: 1.6rem;
         font-weight: 700;
         color: #333;
-        margin-bottom: 0.1rem;
+        margin-bottom: 0.25rem;
         text-align: center;
-        line-height: 1.15;
     }
 
     .description {
-        font-size: clamp(0.68rem, 1.5vh, 0.95rem);
+        font-size: 1rem;
         color: #888;
         text-align: center;
     }
 
-    @media (max-height: 560px) and (orientation: landscape) {
-        .grid {
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            grid-auto-rows: minmax(0, 1fr);
+    @media (max-width: 768px) {
+        .title {
+            font-size: 2rem;
+            margin-bottom: 1rem;
         }
+        .grid {
+            gap: 1rem;
+            max-width: 600px;
+        }
+        .card {
+            border-radius: 18px;
+        }
+        .image-container {
+            height: 130px;
+        }
+        .card-info {
+            padding: 1rem;
+        }
+        .name {
+            font-size: 1.3rem;
+        }
+        .description {
+            font-size: 0.9rem;
+        }
+    }
 
+    @media (max-width: 480px) {
+        .story-select {
+            padding: 1rem;
+        }
+        .title {
+            font-size: 1.5rem;
+            margin-bottom: 0.75rem;
+        }
+        .grid {
+            gap: 0.75rem;
+        }
+        .image-container {
+            height: 100px;
+        }
+        .name {
+            font-size: 1.1rem;
+        }
+        .description {
+            font-size: 0.8rem;
+        }
+    }
+
+    @media (max-height: 560px) and (orientation: landscape) {
+        .story-select {
+            padding: 0.6rem 1rem;
+        }
         .title {
             font-size: 1.2rem;
-            margin-bottom: 0.25rem;
+            margin: 0.6rem 0 0.4rem;
         }
-
+        .grid {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            align-content: center;
+            gap: 0.6rem;
+            max-width: none;
+        }
+        .card {
+            border-radius: 14px;
+        }
+        .image-container {
+            height: 120px;
+        }
+        .card-info {
+            padding: 0.35rem;
+        }
         .name {
-            font-size: 0.9rem;
+            font-size: 0.85rem;
+        }
+        .description {
+            font-size: 0.7rem;
         }
     }
 </style>
