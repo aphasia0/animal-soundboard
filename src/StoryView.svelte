@@ -212,6 +212,16 @@
         overflow: hidden;
     }
 
+    @media (display-mode: standalone) {
+        main {
+            /* iOS 26.0: nelle web app dalla Home 100dvh può fermarsi sopra
+               la safe area inferiore, lasciando scoperta la fascia nera del
+               body. In standalone non ci sono barre browser dinamiche: 100vh
+               è l'altezza stabile dell'intero schermo. */
+            height: 100vh;
+        }
+    }
+
     .story-container {
         width: 100%;
         height: 100%;
