@@ -116,6 +116,8 @@ const ELEVENLABS_SFX_MODEL = "eleven_text_to_sound_v3";
 const ELEVENLABS_SFX_OUTPUT_FORMAT = "mp3_44100_128";
 const ELEVENLABS_SFX_MIN_SECONDS = 0.5;
 const ELEVENLABS_SFX_MAX_SECONDS = 30;
+// Limite documentato da ElevenLabs per il testo di sound-generation.
+const ELEVENLABS_SFX_MAX_TEXT_CHARS = 450;
 const ELEVENLABS_SFX_TIMEOUT_MS = 240000;
 const DEFAULT_TTS_URL = "https://tts.antoniogiordano.dev";
 const TTS_SPEED = 2;
@@ -584,6 +586,19 @@ async function generateGoogleMusic(prompt, apiKey, seconds = null) {
 }
 
 // ── Generazione Effetti (ElevenLabs Sound Effects) ────────────────────────────
+// ElevenLabs rifiuta i testi oltre 450 caratteri. Tagliamo solo il testo
+// dell'effetto, sul confine di una parola; il prompt dell'immagine resta intero.
+function truncateAtWordBoundary(text, maxChars) {
+  if (text.length <= maxChars) return text;
+  const slice = text.slice(0, maxChars);
+  if (/\s/.test(text.charAt(maxChars))) return slice.trimEnd();
+  const lastWhitespace = slice.search(/\s\S*$/);
+  if (lastWhitespace > maxChars * 0.6) {
+    return slice.slice(0, lastWhitespace).trimEnd();
+  }
+  return slice.trimEnd();
+}
+
 async function synthesizeElevenLabsSoundEffect(prompt, apiKey, seconds = null) {
   if (!apiKey) {
     throw new Error("API Key ElevenLabs mancante per la generazione effetti.");
@@ -601,10 +616,20 @@ async function synthesizeElevenLabsSoundEffect(prompt, apiKey, seconds = null) {
     );
   }
 
-  // La durata viene inviata solo come parametro dedicato dell'API:
-  // il prompt resta esattamente quello fornito dall'utente.
+  // La durata viene inviata solo come parametro dedicato dell'API.
+  // Il testo dell'effetto viene limitato: il prompt completo resta invece
+  // disponibile per la generazione dell'immagine.
+  const fullText = String(prompt ?? "");
+  const text = truncateAtWordBoundary(fullText, ELEVENLABS_SFX_MAX_TEXT_CHARS);
+  if (text.length < fullText.length) {
+    console.warn(
+      `⚠️  Prompt effetti troppo lungo per ElevenLabs ` +
+        `(${fullText.length} caratteri, max ${ELEVENLABS_SFX_MAX_TEXT_CHARS}): ` +
+        `troncato a ${text.length}.`
+    );
+  }
   const requestBody = {
-    text: prompt,
+    text,
     model_id: ELEVENLABS_SFX_MODEL,
     prompt_influence: 0.3,
   };

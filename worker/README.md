@@ -137,7 +137,7 @@ Campi:
 
 | Campo | Obbligatorio | Note |
 |---|---|---|
-| `prompt` | sì | Descrizione visiva per l'immagine; in `voice` è anche il testo pronunciato, ma solo se `name` non è indicato; in `effects` guida solo l'effetto |
+| `prompt` | sì | Descrizione visiva per l'immagine; in `voice` è anche il testo pronunciato, ma solo se `name` non è indicato; in `effects` guida solo l'effetto. Per ElevenLabs il testo viene troncato a 450 caratteri sul confine di una parola; il prompt dell'immagine resta intero |
 | `category` | sì | UUID o nome della categoria in modalità `remote`; nome cartella in `local` |
 | `name` | no | Etichetta della card e testo pronunciato in `voice` e `effects`; default: primi 35 caratteri del prompt |
 | `mode` | no | `remote` (default) o `local` |
