@@ -590,16 +590,24 @@
         progress = Math.min((t / activeMaxTime) * 100, 100);
         if (t >= activeMaxTime) {
             if (playbackMode === "autoplay") {
-                // Auto-advance without stopping
+                // Auto-advance without stopping. `next()` aggiorna l'indice in
+                // modo sincrono, ma `displayItem` viene ricalcolato da Svelte
+                // solo al flush successivo: leggere qui displayItem farebbe
+                // partire il suono della card precedente.
                 accumulatedTime = 0;
                 pressStartTime = Date.now();
                 progress = 0;
                 stopAudio();
                 next();
-                activeMaxTime = resolveMaxTime(displayItem.sound);
+                const nextItem = items[currentIndex];
+                if (!nextItem) {
+                    isPressed = false;
+                    return;
+                }
+                activeMaxTime = resolveMaxTime(nextItem.sound);
                 resumeAudioContext();
                 if (!$isModalOpen) {
-                    playAudio(displayItem.sound, 0);
+                    playAudio(nextItem.sound, 0);
                 }
                 animationFrameId = requestAnimationFrame(updateProgress);
             } else if (playbackMode === "select_and_listen") {
@@ -748,10 +756,17 @@
                 stopAudioChannel("cardA");
                 nextA();
                 audioOffsetA = 0;
-                activeMaxTimeA = resolveMaxTime(displayItemA.sound);
+                // Come in single-card: dopo nextA() displayItemA è ancora
+                // quello vecchio finché Svelte non aggiorna le reactive props.
+                const nextItem = indexA === -1 ? overrideA : items[indexA];
+                if (!nextItem) {
+                    isPressedA = false;
+                    return;
+                }
+                activeMaxTimeA = resolveMaxTime(nextItem.sound);
                 resumeAudioContext();
                 if (!$isModalOpen) {
-                    playAudioChannel(displayItemA.sound, "cardA", 0);
+                    playAudioChannel(nextItem.sound, "cardA", 0);
                 }
                 animationFrameIdA = requestAnimationFrame(updateProgressA);
             } else if (playbackMode === "once") {
@@ -880,10 +895,17 @@
                 stopAudioChannel("cardB");
                 nextB();
                 audioOffsetB = 0;
-                activeMaxTimeB = resolveMaxTime(displayItemB.sound);
+                // Come in single-card: dopo nextB() displayItemB è ancora
+                // quello vecchio finché Svelte non aggiorna le reactive props.
+                const nextItem = indexB === -1 ? overrideB : items[indexB];
+                if (!nextItem) {
+                    isPressedB = false;
+                    return;
+                }
+                activeMaxTimeB = resolveMaxTime(nextItem.sound);
                 resumeAudioContext();
                 if (!$isModalOpen) {
-                    playAudioChannel(displayItemB.sound, "cardB", 0);
+                    playAudioChannel(nextItem.sound, "cardB", 0);
                 }
                 animationFrameIdB = requestAnimationFrame(updateProgressB);
             } else if (playbackMode === "once") {
