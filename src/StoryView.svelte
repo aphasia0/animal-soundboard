@@ -17,6 +17,9 @@
     let previousThemeColor = "";
     let previousHtmlBackground = "";
     let previousBodyBackground = "";
+    let previousHtmlHeight = "";
+    let previousBodyHeight = "";
+    let standaloneHeightApplied = false;
 
     // We start at chunk 0, paused.
     $: currentChunk = story.chunks[currentIndex];
@@ -31,6 +34,21 @@
         previousBodyBackground = document.body.style.background;
         document.documentElement.style.background = "#000000";
         document.body.style.background = "#000000";
+
+        // Nelle web app iOS dalla Home il body resta alto come il viewport
+        // "corto" (100dvh/height:100%) e, avendo overflow:hidden, taglia la
+        // foto lasciando sotto una fascia nera. Portando html e body a 100lvh
+        // (lo schermo intero, indicatore Home incluso) la storia torna
+        // edge-to-edge. 100vh resta il fallback per i browser senza lvh.
+        if (window.matchMedia("(display-mode: standalone)").matches) {
+            previousHtmlHeight = document.documentElement.style.height;
+            previousBodyHeight = document.body.style.height;
+            document.documentElement.style.height = "100vh";
+            document.documentElement.style.height = "100lvh";
+            document.body.style.height = "100vh";
+            document.body.style.height = "100lvh";
+            standaloneHeightApplied = true;
+        }
 
         // Preload all chunk images and audio for smooth transitions
         if (story && story.chunks) {
@@ -59,6 +77,10 @@
         themeMeta?.setAttribute("content", previousThemeColor || "#667eea");
         document.documentElement.style.background = previousHtmlBackground;
         document.body.style.background = previousBodyBackground;
+        if (standaloneHeightApplied) {
+            document.documentElement.style.height = previousHtmlHeight;
+            document.body.style.height = previousBodyHeight;
+        }
     });
 
     function playCurrentChunk() {
