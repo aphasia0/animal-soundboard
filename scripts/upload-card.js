@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * upload-card.js — CLI per gestire e creare card su Supabase o in locale
- * con supporto alla generazione AI via prompt (Nano Banana / TTS HTTP) o da video.
+ * con supporto alla generazione AI via prompt (Nano Banana / Google TTS) o da video.
  *
  * Comandi:
  *   cards list        Elenca le card (id, nome, categoria, audio, immagine)
@@ -26,7 +26,7 @@
  *
  * ── Flusso da Prompt (AI + TTS) ───────────────────────────────────────────────
  *   # Genera immagine (Nano Banana / Gemini 3.1 Flash Image) e audio voce TTS:
- *   GEMINI_API_KEY=*** node upload-card.js cards add \
+ *   GEMINI_API_KEY=*** GOOGLE_TTS_API_KEY=*** node upload-card.js cards add \
  *     --prompt "Un leone ruggente nella savana" \
  *     --category <uuid_categoria|nome>
  *
@@ -37,8 +37,8 @@
  *     --audio-mode music \
  *     --category <uuid_categoria|nome>
  *
- *   # Modalità effetti (nome card via TTS + ElevenLabs Sound Effects).
- *   GEMINI_API_KEY=*** ELEVENLABS_API_KEY=*** node upload-card.js cards add \
+ *   # Modalità effetti (nome card via Google TTS + ElevenLabs Sound Effects).
+ *   GEMINI_API_KEY=*** GOOGLE_TTS_API_KEY=*** ELEVENLABS_API_KEY=*** node upload-card.js cards add \
  *     --name "Tuono" \
  *     --prompt "Un tuono lontano durante un temporale" \
  *     --audio-mode effects \
@@ -49,7 +49,7 @@
  *   - Node.js 20+
  *   - ffmpeg nel PATH (verifica con `ffmpeg -version`)
  *   - GEMINI_API_KEY (immagini Nano Banana + musica Lyria)
- *   - TTS_URL (facoltativo, default https://tts.antoniogiordano.dev)
+ *   - GOOGLE_TTS_API_KEY (voce Google Cloud Text-to-Speech)
  *   - ELEVENLABS_API_KEY (o ELEVENLABS_TOKEN) per --audio-mode effects
  *   - SUPABASE_EMAIL e SUPABASE_PASSWORD per comandi remoti
  */
@@ -119,9 +119,13 @@ const ELEVENLABS_SFX_MAX_SECONDS = 30;
 // Limite documentato da ElevenLabs per il testo di sound-generation.
 const ELEVENLABS_SFX_MAX_TEXT_CHARS = 450;
 const ELEVENLABS_SFX_TIMEOUT_MS = 240000;
-const DEFAULT_TTS_URL = "https://tts.antoniogiordano.dev";
-const TTS_SPEED = 2;
-const TTS_TIMEOUT_MS = 120000;
+const GOOGLE_TTS_ENDPOINT = "https://texttospeech.googleapis.com/v1/text:synthesize";
+const GOOGLE_TTS_TIMEOUT_MS = 120000;
+const GOOGLE_TTS_DEFAULT_LANGUAGE = "it-IT";
+// Variazioni casuali per dare un mix di voci/intonazioni a ogni card.
+const GOOGLE_TTS_RANDOM_PITCH_RANGE = 2; // semitoni: -2 .. +2
+const GOOGLE_TTS_RANDOM_RATE_MIN = 0.92;
+const GOOGLE_TTS_RANDOM_RATE_MAX = 1.08;
 const DEFAULT_VIDEO_SIZE = "1080x1080";
 const DEFAULT_VIDEO_FPS = 30;
 const IMAGE_CONTENT_TYPES = {
@@ -136,6 +140,8 @@ const SENSITIVE_LOG_KEYS = new Set([
   "elevenlabs-key",
   "elevenlabs-token",
   "effects-key",
+  "google-tts-key",
+  "tts-key",
   "token",
   "password",
   "authorization",
@@ -279,6 +285,14 @@ function parseSortOrder(value) {
   return number;
 }
 
+function optionalNumber(value) {
+  if (value === undefined || value === null || value === "" || value === true) {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function parseUploadArgs(flags) {
   const prompt = flagValue(flags, "prompt") || flagValue(flags, "text");
   const additionalInfo =
@@ -310,6 +324,26 @@ function parseUploadArgs(flags) {
 
   const geminiApiKey = cleanCredential(process.env.GEMINI_API_KEY);
 
+  const ttsApiKey = cleanCredential(
+    flagValue(flags, "google-tts-key") ||
+      flagValue(flags, "tts-key") ||
+      process.env.GOOGLE_TTS_API_KEY
+  );
+  const ttsVoice =
+    flagValue(flags, "voice") || process.env.GOOGLE_TTS_VOICE || null;
+  const ttsLanguage =
+    flagValue(flags, "lang") ||
+    process.env.GOOGLE_TTS_LANGUAGE_CODE ||
+    GOOGLE_TTS_DEFAULT_LANGUAGE;
+  const ttsPitch = optionalNumber(
+    flagValue(flags, "pitch") ?? process.env.GOOGLE_TTS_PITCH
+  );
+  const ttsSpeakingRate = optionalNumber(
+    flagValue(flags, "speaking-rate") ??
+      flagValue(flags, "rate") ??
+      process.env.GOOGLE_TTS_SPEAKING_RATE
+  );
+
   const elevenLabsApiKey = cleanCredential(
     flagValue(flags, "elevenlabs-key") ||
       flagValue(flags, "elevenlabs-token") ||
@@ -328,6 +362,11 @@ function parseUploadArgs(flags) {
     musicModel,
     seconds,
     geminiApiKey,
+    ttsApiKey,
+    ttsVoice,
+    ttsLanguage,
+    ttsPitch,
+    ttsSpeakingRate,
     elevenLabsApiKey,
     input: flagValue(flags, "input"),
     start: parseFloat(flagValue(flags, "start")),
@@ -342,17 +381,63 @@ function parseUploadArgs(flags) {
   };
 }
 
-// ── Generazione Audio TTS HTTP (Voice Mode / Nome card) ───────────────────────
-function ttsEndpoint() {
-  const base = (cleanCredential(process.env.TTS_URL) || DEFAULT_TTS_URL).replace(/\/+$/, "");
-  return /\/tts$/i.test(base) ? base : `${base}/tts`;
+// ── Generazione Audio Google Cloud TTS (Voice Mode / Nome card) ───────────────
+const TTS_VOICES = {
+  FEMALE: [
+    "it-IT-Neural2-A",
+    "it-IT-Neural2-E",
+    "it-IT-Wavenet-A",
+    "it-IT-Wavenet-D",
+    "it-IT-Standard-A",
+    "it-IT-Standard-D",
+    "it-IT-Journey-F",
+  ],
+  MALE: [
+    "it-IT-Neural2-C",
+    "it-IT-Wavenet-B",
+    "it-IT-Wavenet-C",
+    "it-IT-Standard-B",
+    "it-IT-Standard-C",
+    "it-IT-Journey-D",
+  ],
+};
+
+// Senza un nome esplicito pesca una voce italiana a caso, alternando anche
+// maschile/femminile, così ogni card ha un timbro leggermente diverso.
+function pickTtsVoice(voice) {
+  const requested =
+    voice && voice !== true ? String(voice).trim() : "";
+  const gender = requested.toUpperCase();
+
+  if (!requested) {
+    const randomGender = Math.random() < 0.5 ? "FEMALE" : "MALE";
+    const pool = TTS_VOICES[randomGender];
+    return {
+      name: pool[Math.floor(Math.random() * pool.length)],
+      gender: randomGender,
+    };
+  }
+
+  if (gender === "FEMALE" || gender === "MALE") {
+    const pool = TTS_VOICES[gender];
+    return {
+      name: pool[Math.floor(Math.random() * pool.length)],
+      gender,
+    };
+  }
+
+  return { name: requested, gender: null };
 }
 
-function buildTtsUrl(text) {
-  const url = new URL(ttsEndpoint());
-  url.searchParams.set("text", text);
-  url.searchParams.set("speed", String(TTS_SPEED));
-  return url;
+function randomTtsPitch() {
+  const range = GOOGLE_TTS_RANDOM_PITCH_RANGE;
+  return Number((Math.random() * range * 2 - range).toFixed(2));
+}
+
+function randomTtsSpeakingRate() {
+  const min = GOOGLE_TTS_RANDOM_RATE_MIN;
+  const max = GOOGLE_TTS_RANDOM_RATE_MAX;
+  return Number((Math.random() * (max - min) + min).toFixed(2));
 }
 
 function audioExtensionFromResponse(contentType, buffer) {
@@ -370,46 +455,104 @@ function audioExtensionFromResponse(contentType, buffer) {
   return "mp3";
 }
 
-async function synthesizeTtsFile(text, { dir = tmpdir(), label = "TTS" } = {}) {
+async function synthesizeTtsFile(text, options = {}) {
+  const {
+    dir = tmpdir(),
+    label = "TTS",
+    apiKey = cleanCredential(process.env.GOOGLE_TTS_API_KEY),
+    voice = null,
+    languageCode = GOOGLE_TTS_DEFAULT_LANGUAGE,
+    pitch = null,
+    speakingRate = null,
+  } = options;
   const spokenText = String(text || "").trim();
   if (!spokenText) {
-    throw new Error("Testo mancante per la sintesi vocale TTS.");
+    throw new Error("Testo mancante per la sintesi vocale Google TTS.");
+  }
+  if (!apiKey) {
+    throw new Error(
+      "GOOGLE_TTS_API_KEY mancante per la sintesi vocale. " +
+        "Impostala nell'ambiente o passa --google-tts-key <key>."
+    );
   }
 
-  const url = buildTtsUrl(spokenText);
-  console.log(`🗣️  ${label}: genero la voce con il TTS (speed ${TTS_SPEED})...`);
-  console.error(`🌐 GET ${redactUrl(url.toString())}`);
+  const selected = pickTtsVoice(voice);
+  const isJourney = selected.name.includes("Journey");
+  const selectedPitch = pitch === null ? randomTtsPitch() : pitch;
+  const selectedRate =
+    speakingRate === null ? randomTtsSpeakingRate() : speakingRate;
+  if (!Number.isFinite(selectedPitch) || selectedPitch < -20 || selectedPitch > 20) {
+    throw new Error("Il pitch Google TTS deve essere tra -20 e 20 semitoni.");
+  }
+  if (!Number.isFinite(selectedRate) || selectedRate < 0.25 || selectedRate > 4) {
+    throw new Error("Lo speaking rate Google TTS deve essere tra 0.25 e 4.");
+  }
+
+  const audioConfig = { audioEncoding: "MP3" };
+  // Le voci Journey non accettano pitch/speakingRate personalizzati.
+  if (!isJourney) {
+    audioConfig.pitch = selectedPitch;
+    audioConfig.speakingRate = selectedRate;
+  }
+
+  const ttsBody = {
+    input: { text: spokenText },
+    voice: {
+      languageCode,
+      name: selected.name,
+      ...(selected.gender ? { ssmlGender: selected.gender } : {}),
+    },
+    audioConfig,
+  };
+
+  console.log(
+    `🗣️  ${label}: Google TTS voce=${selected.name}` +
+      `${selected.gender ? ` (${selected.gender})` : ""}` +
+      `${isJourney ? " [pitch/rate predefiniti]" : `, pitch=${selectedPitch}, rate=${selectedRate}`}`
+  );
+  console.error(`🌐 POST ${GOOGLE_TTS_ENDPOINT}`);
+  logParams("   Parametri Google TTS:", ttsBody);
 
   let response;
   try {
-    response = await fetch(url, {
-      headers: { Accept: "audio/*" },
-      signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
+    response = await fetch(GOOGLE_TTS_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...googleAuthHeaders(apiKey),
+      },
+      body: JSON.stringify(ttsBody),
+      signal: AbortSignal.timeout(GOOGLE_TTS_TIMEOUT_MS),
     });
   } catch (err) {
-    throw new Error(`TTS non raggiungibile (${redactUrl(ttsEndpoint())}): ${err.message}`);
+    throw new Error(`Google TTS non raggiungibile: ${err.message}`);
   }
   console.error(`   ← HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`);
 
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(`TTS fallito (${response.status}): ${errText}`);
+    const hint =
+      response.status === 401 ||
+      response.status === 403 ||
+      (response.status === 400 && /api key/i.test(errText))
+        ? "\nSuggerimento: verifica che GOOGLE_TTS_API_KEY sia valida e che " +
+          "Cloud Text-to-Speech sia abilitato nel progetto Google Cloud."
+        : "";
+    throw new Error(`Google TTS fallito (${response.status}): ${errText}${hint}`);
   }
 
-  const contentType = response.headers.get("content-type") || "";
-  const audioBuffer = Buffer.from(await response.arrayBuffer());
-  if (audioBuffer.length === 0) {
-    throw new Error("TTS non ha restituito audio.");
+  const data = await response.json();
+  if (!data.audioContent) {
+    throw new Error("Risposta Google TTS priva di audioContent.");
   }
-  logParams("   Risposta TTS:", {
-    contentType,
+  const audioBuffer = Buffer.from(data.audioContent, "base64");
+  logParams("   Risposta Google TTS:", {
     audioBytes: audioBuffer.length,
   });
 
-  const extension = audioExtensionFromResponse(contentType, audioBuffer);
   const tmpAudio = join(
     dir,
-    `tts-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`
+    `tts-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp3`
   );
   writeFileSync(tmpAudio, audioBuffer);
   return tmpAudio;
@@ -1498,7 +1641,7 @@ async function runRemotePublic({ audioWebm, imagePath, name, category }) {
 // ── Comando: cards add ────────────────────────────────────────────────────────
 async function runUpload(flags) {
   const args = parseUploadArgs(flags);
-  let { mode, public: publicTarget, prompt, fullPrompt, additionalInfo, audioMode, musicModel, seconds, geminiApiKey, elevenLabsApiKey, input, start, end, image, name, key, category, speechText } = args;
+  let { mode, public: publicTarget, prompt, fullPrompt, additionalInfo, audioMode, musicModel, seconds, geminiApiKey, ttsApiKey, ttsVoice, ttsLanguage, ttsPitch, ttsSpeakingRate, elevenLabsApiKey, input, start, end, image, name, key, category, speechText } = args;
 
   if (publicTarget && mode !== "remote") {
     throw new Error("--public richiede --mode remote (i contenuti pubblici stanno su Supabase).");
@@ -1521,7 +1664,11 @@ async function runUpload(flags) {
     end: Number.isFinite(end) ? end : null,
     image,
     geminiApiKey: geminiApiKey ? "GEMINI_API_KEY configurata" : "GEMINI_API_KEY assente",
-    tts: `API HTTP ${ttsEndpoint()} (speed ${TTS_SPEED})`,
+    googleTts: ttsApiKey ? "GOOGLE_TTS_API_KEY configurata" : "GOOGLE_TTS_API_KEY assente",
+    ttsVoice: ttsVoice || "casuale (mix maschile/femminile)",
+    ttsLanguage,
+    ttsPitch: ttsPitch ?? "casuale",
+    ttsSpeakingRate: ttsSpeakingRate ?? "casuale",
     elevenLabsApiKey: elevenLabsApiKey ? "configurata" : "assente",
   });
 
@@ -1579,6 +1726,11 @@ async function runUpload(flags) {
         console.log(`Modalità Audio: MUSIC (Google ${LYRIA_MODEL}, ${durationLabel})...`);
         tempWebmAudio = await generateGoogleMusic(fullPrompt, musicKey, seconds);
       } else if (audioMode === "effects") {
+        if (!ttsApiKey) {
+          throw new Error(
+            "GOOGLE_TTS_API_KEY mancante per la voce del nome in modalità effects."
+          );
+        }
         if (!elevenLabsApiKey) {
           throw new Error(
             "API Key ElevenLabs mancante per la generazione effetti. Passa --elevenlabs-key <key> " +
@@ -1587,13 +1739,20 @@ async function runUpload(flags) {
         }
         const durationLabel = seconds === null ? "durata automatica" : `${seconds} secondi`;
         console.log(
-          `Modalità Audio: EFFECTS (nome card via TTS + ElevenLabs ${ELEVENLABS_SFX_MODEL}, ${durationLabel})...`
+          `Modalità Audio: EFFECTS (nome card via Google TTS + ElevenLabs ${ELEVENLABS_SFX_MODEL}, ${durationLabel})...`
         );
-        // Il nome della card è sempre pronunciato dal TTS HTTP; ElevenLabs
+        // Il nome della card è sempre pronunciato da Google TTS; ElevenLabs
         // genera solo l'effetto, accodato dopo la voce.
         const rawAudioFiles = [];
         try {
-          const ttsPath = await synthesizeTtsFile(name, { label: "TTS del nome" });
+          const ttsPath = await synthesizeTtsFile(name, {
+            label: "TTS del nome",
+            apiKey: ttsApiKey,
+            voice: ttsVoice,
+            languageCode: ttsLanguage,
+            pitch: ttsPitch,
+            speakingRate: ttsSpeakingRate,
+          });
           rawAudioFiles.push(ttsPath);
           const effectPath = await synthesizeElevenLabsSoundEffect(
             fullPrompt,
@@ -1614,11 +1773,20 @@ async function runUpload(flags) {
           }
         }
       } else {
-        console.log(
-          `Modalità Audio: VOICE (TTS HTTP del nome, speed ${TTS_SPEED})...`
-        );
+        if (!ttsApiKey) {
+          throw new Error(
+            "GOOGLE_TTS_API_KEY mancante per la sintesi vocale. " +
+              "Impostala nell'ambiente o passa --google-tts-key <key>."
+          );
+        }
+        console.log("Modalità Audio: VOICE (Google Text-to-Speech)...");
         tempWebmAudio = await generateTtsAudio(speechText, {
           label: "TTS della voce",
+          apiKey: ttsApiKey,
+          voice: ttsVoice,
+          languageCode: ttsLanguage,
+          pitch: ttsPitch,
+          speakingRate: ttsSpeakingRate,
         });
       }
 
@@ -1639,7 +1807,7 @@ async function runUpload(flags) {
         console.error(
           "Parametri mancanti per cards add. Usa:\n\n" +
             "  # DA PROMPT (AI):\n" +
-            "  GEMINI_API_KEY=*** node upload-card.js cards add \\\n" +
+            "  GEMINI_API_KEY=*** GOOGLE_TTS_API_KEY=*** node upload-card.js cards add \\\n" +
             '    --prompt "Un leone ruggente nella savana" \\\n' +
             "    --category <uuid_categoria|nome> [--audio-mode voice|music|effects] [--name \"Leone\"]\n\n" +
             "  # DA VIDEO/FILE:\n" +
@@ -2788,6 +2956,11 @@ async function buildCardSegment({
   soundFirst,
   gap,
   workDir,
+  ttsApiKey,
+  ttsVoice,
+  ttsLanguage,
+  ttsPitch,
+  ttsSpeakingRate,
 }) {
   if (!card.image_url) throw new Error("immagine mancante su Supabase");
   if (!card.sound_url) throw new Error("audio mancante su Supabase");
@@ -2802,6 +2975,11 @@ async function buildCardSegment({
   const ttsPath = await synthesizeTtsFile(card.name, {
     dir: workDir,
     label: "TTS del nome",
+    apiKey: ttsApiKey,
+    voice: ttsVoice,
+    languageCode: ttsLanguage,
+    pitch: ttsPitch,
+    speakingRate: ttsSpeakingRate,
   });
 
   const sequence = soundFirst ? [soundPath, ttsPath] : [ttsPath, soundPath];
@@ -3003,6 +3181,29 @@ async function runVideo(flags) {
     throw new Error('Parametro mancante: --category <uuid_categoria|nome>');
   }
 
+  const ttsApiKey = cleanCredential(
+    flagValue(flags, "google-tts-key") ||
+      flagValue(flags, "tts-key") ||
+      process.env.GOOGLE_TTS_API_KEY
+  );
+  if (!ttsApiKey) {
+    throw new Error(
+      "GOOGLE_TTS_API_KEY mancante per il text-to-speech. " +
+        "Impostala nell'ambiente o passa --google-tts-key <key>."
+    );
+  }
+  const ttsLanguage =
+    flagValue(flags, "lang") ||
+    process.env.GOOGLE_TTS_LANGUAGE_CODE ||
+    GOOGLE_TTS_DEFAULT_LANGUAGE;
+  // Una sola voce per tutto il video: se non indicata, ne pesca una a caso.
+  const ttsVoice = pickTtsVoice(
+    flagValue(flags, "voice") || process.env.GOOGLE_TTS_VOICE || null
+  ).name;
+  const ttsPitch = optionalNumber(process.env.GOOGLE_TTS_PITCH) ?? 0;
+  const ttsSpeakingRate =
+    optionalNumber(process.env.GOOGLE_TTS_SPEAKING_RATE) ?? 1;
+
   const outDir = resolve(flagValue(flags, "out") || join(process.cwd(), "videos"));
   const perCard = Boolean(flags["per-card"]);
   const size = (flagValue(flags, "size") || DEFAULT_VIDEO_SIZE).toLowerCase();
@@ -3055,7 +3256,11 @@ async function runVideo(flags) {
     gap,
     order,
     audioOrder,
-    tts: `API HTTP ${ttsEndpoint()} (speed ${TTS_SPEED})`,
+    googleTts: "GOOGLE_TTS_API_KEY configurata",
+    ttsVoice,
+    ttsLanguage,
+    ttsPitch,
+    ttsSpeakingRate,
     limit,
     cards: selectCards
       ? "selezione interattiva"
@@ -3131,6 +3336,11 @@ async function runVideo(flags) {
           soundFirst: audioOrder === "sound-first",
           gap,
           workDir,
+          ttsApiKey,
+          ttsVoice,
+          ttsLanguage,
+          ttsPitch,
+          ttsSpeakingRate,
         });
         results.push(segment);
       } catch (err) {
@@ -3241,7 +3451,7 @@ function colorizeHelp(text) {
 
 function printHelp() {
   console.log(colorizeHelp(`
-Sound Pad CLI — gestione e generazione card con AI, TTS HTTP e Supabase
+Sound Pad CLI — gestione e generazione card con AI, Google TTS e Supabase
 
 Uso:
   node upload-card.js <gruppo> <comando> [opzioni]
@@ -3363,8 +3573,8 @@ ESEMPI PER OGNI COMANDO
     --name "Leone" --category animals
 
 6. Comando: cards add (Creazione e caricamento card)
-  # A) Da PROMPT con AI (voce TTS HTTP + Immagine Nano Banana):
-  GEMINI_API_KEY=*** node upload-card.js cards add \\
+  # A) Da PROMPT con AI (voce Google TTS + Immagine Nano Banana):
+  GEMINI_API_KEY=*** GOOGLE_TTS_API_KEY=*** node upload-card.js cards add \\
     --prompt "Leone" \\
     --additional-info "un maestoso leone che ruggisce nella savana al tramonto" \\
     --category <uuid_categoria|nome>
@@ -3377,9 +3587,9 @@ ESEMPI PER OGNI COMANDO
     --seconds 20 \\
     --category <uuid_categoria|nome>
 
-  # C) Da PROMPT in modalità EFFETTI: il nome della card è letto dal TTS HTTP,
+  # C) Da PROMPT in modalità EFFETTI: il nome della card è letto da Google TTS,
   #    mentre ElevenLabs Sound Effects genera solo l'effetto:
-  GEMINI_API_KEY=*** ELEVENLABS_API_KEY=*** node upload-card.js cards add \\
+  GEMINI_API_KEY=*** GOOGLE_TTS_API_KEY=*** ELEVENLABS_API_KEY=*** node upload-card.js cards add \\
     --name "Tuono" \\
     --prompt "Un tuono lontano durante un temporale" \\
     --additional-info "pioggia intensa, atmosfera cinematografica" \\
@@ -3450,7 +3660,11 @@ Variabili d'ambiente:
   SUPABASE_EMAIL      Email dell'account Supabase
   SUPABASE_SERVICE_ROLE_KEY  Solo per creare/eliminare contenuti pubblici; mai nel browser
   GEMINI_API_KEY      API key AI Studio per immagini Nano Banana e musica Lyria
-  TTS_URL             Base dell'API TTS HTTP [default: https://tts.antoniogiordano.dev]
+  GOOGLE_TTS_API_KEY  API key Google Cloud Text-to-Speech (voce delle card)
+  GOOGLE_TTS_VOICE    Voce fissa o FEMALE/MALE [default: casuale a ogni card]
+  GOOGLE_TTS_LANGUAGE_CODE  Lingua della voce [default: it-IT]
+  GOOGLE_TTS_PITCH    Pitch in semitoni (-20..20) [default: casuale -2..2]
+  GOOGLE_TTS_SPEAKING_RATE  Velocità (0.25..4) [default: casuale 0.92..1.08]
   ELEVENLABS_API_KEY  API Key ElevenLabs per --audio-mode effects
   ELEVENLABS_TOKEN    Alias supportato per ELEVENLABS_API_KEY
   CAT                 Categoria corrente per add/move/delete/video (non per cards list)
@@ -3486,9 +3700,15 @@ Flag categories delete:
 Flag cards add:
   --prompt <testo>          Titolo/messaggio principale della card (es. "Gatto")
   --additional-info <info>  Dettagli aggiuntivi per guidare l'AI (es. "gatto rosso sul divano")
-  --audio-mode <tipo>       voice (TTS HTTP), music (Google Lyria 3.5) o effects (nome TTS + ElevenLabs) [default: voice]
+  --audio-mode <tipo>       voice (Google TTS), music (Google Lyria 3.5) o effects (nome Google TTS + ElevenLabs) [default: voice]
   --music-model lyria-3.5   Unico modello disponibile per la musica [default: lyria-3.5]
   --seconds <n>             Durata audio; music: taglio opzionale, effects: solo l'effetto (0.5-30s)
+  --google-tts-key <key>    Chiave Google Cloud TTS (o GOOGLE_TTS_API_KEY)
+  --voice <nome|FEMALE|MALE>
+                            Voce Google TTS [default: casuale a ogni card]
+  --lang <codice>           Lingua Google TTS [default: it-IT]
+  --pitch <semitoni>        Pitch Google TTS (-20..20) [default: casuale -2..2]
+  --speaking-rate <n>       Velocità Google TTS (0.25..4) [default: casuale 0.92..1.08]
   --elevenlabs-key <key>    Chiave ElevenLabs (o ELEVENLABS_API_KEY / ELEVENLABS_TOKEN)
   --name <nome>             Nome della card (default: testo del prompt)
   --category <uuid|nome>    UUID (per remoto) o cartella public/ (per locale) [default: CAT]
@@ -3540,6 +3760,10 @@ Flag cards video:
                             della card [default: name-first]
   --gap <secondi>           Pausa di silenzio dopo ogni audio [default: 0]
   --limit <n>               Limita il video alle prime n card
+  --google-tts-key <key>    Chiave Google Cloud TTS (o GOOGLE_TTS_API_KEY)
+  --voice <nome|FEMALE|MALE>
+                            Voce del video [default: una voce casuale per tutto il video]
+  --lang <codice>           Lingua Google TTS [default: it-IT]
 `.trim()));
 }
 

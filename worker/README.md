@@ -15,7 +15,8 @@ accesso a una shell.
 - `requestId` rende le chiamate ripetibili: un secondo invio dello stesso job
   restituisce il risultato in cache invece di creare un'altra card.
 - `GET /health` mostra stato, versione di ffmpeg e presenza delle variabili
-  d'ambiente, senza esporre i valori. Il TTS HTTP non richiede chiavi.
+  d'ambiente, senza esporre i valori. La voce usa Google Cloud TTS
+  (`GOOGLE_TTS_API_KEY`), gli effetti ElevenLabs.
 
 L'idempotenza copre i retry dello stesso `requestId`, ma il CLI non è
 transazionale: se il job muore dopo l'inserimento nel DB ma prima della
@@ -141,7 +142,7 @@ Campi:
 | `category` | sì | UUID o nome della categoria in modalità `remote`; nome cartella in `local` |
 | `name` | no | Etichetta della card e testo pronunciato in `voice` e `effects`; default: primi 35 caratteri del prompt |
 | `mode` | no | `remote` (default) o `local` |
-| `audioMode` | no | `voice` (default), `music`, `effects`; in `effects` il nome è letto dal TTS HTTP e ElevenLabs genera solo l'effetto |
+| `audioMode` | no | `voice` (default), `music`, `effects`; in `effects` il nome è letto da Google Cloud TTS e ElevenLabs genera solo l'effetto |
 | `seconds` | no | Solo `music` (1-600) ed `effects` (0,5-30, applicato al solo effetto); in `voice` la durata dipende dal testo e il campo viene ignorato |
 | `additionalInfo` | no | Dettagli extra **solo visivi**: viene accodato al prompt per l'immagine (e per musica/effetti), mai pronunciato |
 | `requestId` | no | Chiave di idempotenza; default UUID generato |
@@ -359,7 +360,11 @@ anche vuoto: `$fromAI('name', '...', 'string', '')`.
 | `SUPABASE_EMAIL` | — | Login utente del CLI |
 | `SUPABASE_PASSWORD` | — | Password del CLI |
 | `GEMINI_API_KEY` | — | Immagini Nano Banana e musica Lyria |
-| `TTS_URL` | `https://tts.antoniogiordano.dev` | Base dell'API TTS HTTP (speed fisso 2) |
+| `GOOGLE_TTS_API_KEY` | — | Voce Google Cloud Text-to-Speech |
+| `GOOGLE_TTS_VOICE` | casuale | Voce fissa o `FEMALE`/`MALE` |
+| `GOOGLE_TTS_LANGUAGE_CODE` | `it-IT` | Lingua della voce |
+| `GOOGLE_TTS_PITCH` | casuale `-2..2` | Pitch in semitoni |
+| `GOOGLE_TTS_SPEAKING_RATE` | casuale `0.92..1.08` | Velocità di lettura |
 | `ELEVENLABS_API_KEY` | — | Audio `effects` |
 | `PORT` | `8787` | Porta interna |
 | `MAX_QUEUE` | `2` | Job in coda + in esecuzione per `/upload` |
@@ -376,7 +381,7 @@ anche vuoto: `$fromAI('name', '...', 'string', '')`.
 - Se metti un reverse proxy davanti al worker, aumenta i timeout (almeno 10 minuti)
   per non interrompere i job di generazione.
 - Non mettere `SUPABASE_SERVICE_ROLE_KEY` nel worker attuale: il CLI non lo usa.
-- Il worker può generare costi su Gemini/TTS/ElevenLabs: protegge il token e
+- Il worker può generare costi su Gemini/Google TTS/ElevenLabs: protegge il token e
   limita la coda.
 
 ## Problemi comuni

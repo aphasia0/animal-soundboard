@@ -269,7 +269,9 @@ e `categories list|add`. I nomi storici (`upload`, `move-card`, `delete-card`,
 `create-category`, `cards`, `categories`) restano disponibili come alias.
 Serve `ffmpeg` nel PATH e le dipendenze in `scripts/`
 (`cd scripts && npm install`). Tutti i comandi remoti richiedono
-`SUPABASE_PASSWORD` (password dell'account configurato nello script).
+`SUPABASE_PASSWORD` (password dell'account configurato nello script). La
+generazione da prompt richiede `GEMINI_API_KEY` e, per la voce,
+`GOOGLE_TTS_API_KEY`; gli effetti usano `ELEVENLABS_API_KEY`.
 
 ```bash
 # Mostra id, icona, nome e numero di card delle tue categorie
@@ -323,11 +325,14 @@ l'immagine, quindi per una card "Banana" conviene
 `--additional-info` è solo un dettaglio visivo accodato al prompt: non viene
 mai pronunciato.
 
-La voce non usa più Google TTS: viene chiamata l'API HTTP configurata in
-`TTS_URL` (default `https://tts.antoniogiordano.dev`) con `speed=2` fisso.
-In `--audio-mode effects` il nome della card viene comunque pronunciato da
-questa API e ElevenLabs genera solo l'effetto, accodato dopo la voce;
-`--seconds` limita il solo effetto, non la voce.
+La voce usa Google Cloud Text-to-Speech (`GOOGLE_TTS_API_KEY`). Senza override,
+ogni card pesca una voce italiana casuale, alternando anche maschile e
+femminile, con piccole variazioni di pitch e velocità; si possono fissare con
+`GOOGLE_TTS_VOICE`, `GOOGLE_TTS_PITCH` e `GOOGLE_TTS_SPEAKING_RATE` (o con
+`--voice`, `--pitch`, `--speaking-rate`). In `--audio-mode effects` il nome
+della card viene comunque pronunciato da Google TTS e ElevenLabs genera solo
+l'effetto, accodato dopo la voce; `--seconds` limita il solo effetto, non la
+voce.
 
 `--input` accetta audio (m4a, mp3, wav…) e video (mp4, webm, mov…): dai video
 viene usata solo la traccia audio. `--image` è facoltativo: se manca e `--input`
@@ -340,14 +345,14 @@ centrale, così la card non deve tagliarlo ulteriormente. Con un input audio
 #### `cards video`: da categoria Supabase a video locale
 
 Crea un video locale partendo da una categoria esistente: per ogni card scarica
-immagine e audio da Supabase, genera con l'API TTS HTTP la voce del nome e monta
+immagine e audio da Supabase, genera con Google Cloud TTS la voce del nome e monta
 un segmento con l'immagine fissa; quando l'audio finisce l'immagine passa alla
 card successiva. Di default i segmenti vengono uniti in un unico MP4.
 
 ```bash
 export SUPABASE_PASSWORD=***
-# Facoltativo: base dell'API TTS (default https://tts.antoniogiordano.dev)
-export TTS_URL=https://tts.antoniogiordano.dev
+# Voce Google Cloud Text-to-Speech
+export GOOGLE_TTS_API_KEY=***
 
 # Un unico video con tutte le card della categoria
 node scripts/upload-card.js cards video --category "Animali" --out ./videos
@@ -378,9 +383,10 @@ Opzioni: `--out <dir>` (default `./videos`), `--name <file>` (nome base, senza
 estensione), `--no-timestamp`, `--cards "A,B"` (nomi o UUID, l'ordine segue
 l'elenco), `--select-cards`, `--size WxH` (default `1080x1080`), `--fps 30`,
 `--order created|name`, `--audio-order name-first|sound-first`, `--gap <sec>`,
-`--limit <n>`, `--per-card`.
+`--limit <n>`, `--per-card`, `--voice <nome|FEMALE|MALE>`, `--lang <codice>`.
 
-La voce del nome usa sempre l'API TTS HTTP (`TTS_URL`, `speed=2`). Le card senza
+La voce del nome usa Google Cloud TTS (`GOOGLE_TTS_API_KEY`): per tutto il
+video viene scelta una sola voce, casuale se non passi `--voice`. Le card senza
 immagine o audio vengono saltate con un avviso.
 
 #### `cards list` e `cards move`: gestire le card esistenti
