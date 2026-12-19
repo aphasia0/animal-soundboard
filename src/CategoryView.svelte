@@ -3,6 +3,7 @@
     import { createEventDispatcher } from "svelte";
     import { getSupabase } from "./supabaseClient.js";
     import CardSelector from "./CardSelector.svelte";
+    import CardFullscreen from "./CardFullscreen.svelte";
     import AddCardModal from "./AddCardModal.svelte";
     import { settingsStore } from "./settingsStore.js";
     import { user } from "./authStore.js";
@@ -48,6 +49,11 @@
 
     // FAB speed-dial state
     let showFab = false;
+
+    // Card immersiva: il resto della UI esce dal DOM, non viene solo nascosto.
+    let cardFullscreen = false;
+    let nativeFullscreenActive = false;
+    let fullscreenRequestToken = 0;
 
     // Edit modal state
     let showEditModal = false;
@@ -249,6 +255,53 @@
         showPlaybackPicker = false;
         showSelector = false;
         showFab = false;
+    }
+
+    async function enterCardFullscreen() {
+        if (items.length === 0 || cardFullscreen) return;
+        triggerVibration(50);
+        closeAllOverlays();
+        cardFullscreen = true;
+
+        // Il fullscreen nativo nasconde anche la barra del browser dove il
+        // dispositivo lo consente. Su iPhone/PWA non sempre è disponibile:
+        // in quel caso resta comunque la vista immersiva dell'app.
+        const root = document.documentElement;
+        if (!root.requestFullscreen || document.fullscreenElement) return;
+        const token = ++fullscreenRequestToken;
+        try {
+            try {
+                await root.requestFullscreen({ navigationUI: "hide" });
+            } catch {
+                await root.requestFullscreen();
+            }
+            if (token !== fullscreenRequestToken || !cardFullscreen) {
+                if (document.fullscreenElement) {
+                    await document.exitFullscreen().catch(() => {});
+                }
+                return;
+            }
+            nativeFullscreenActive = true;
+        } catch {
+            // Il fallback in-app è già attivo.
+        }
+    }
+
+    async function exitCardFullscreen() {
+        fullscreenRequestToken += 1;
+        cardFullscreen = false;
+        nativeFullscreenActive = false;
+        try {
+            if (document.fullscreenElement) await document.exitFullscreen();
+        } catch {
+            // Può essere già uscito con Esc o dal controllo di sistema.
+        }
+    }
+
+    function handleNativeFullscreenChange() {
+        if (!nativeFullscreenActive || document.fullscreenElement) return;
+        nativeFullscreenActive = false;
+        cardFullscreen = false;
     }
 
     // --- State variables (declared BEFORE subscribe to avoid TDZ) ---
@@ -1040,6 +1093,10 @@
         if (animationFrameId) cancelAnimationFrame(animationFrameId);
         if (animationFrameIdA) cancelAnimationFrame(animationFrameIdA);
         if (animationFrameIdB) cancelAnimationFrame(animationFrameIdB);
+        fullscreenRequestToken += 1;
+        if (document.fullscreenElement && document.exitFullscreen) {
+            document.exitFullscreen().catch(() => {});
+        }
         stopAudio();
         stopAllChannels();
         window.removeEventListener("resize", checkOrientation);
@@ -1047,11 +1104,13 @@
 </script>
 
 <svelte:window on:keydown={handleKeyDown} on:keyup={handleKeyUp} />
+<svelte:document on:fullscreenchange={handleNativeFullscreenChange} />
 
 <main
     style="--primary-color:{primaryColor}; --secondary-color:{secondaryColor};"
 >
-    <div class="soundboard">
+    {#if !cardFullscreen}
+        <div class="soundboard">
         <div class="center-btns">
             <!-- Back Button (Icon Only) -->
             <button
@@ -1240,6 +1299,32 @@
                     <rect x="14" y="3" width="7" height="7" />
                     <rect x="14" y="14" width="7" height="7" />
                     <rect x="3" y="14" width="7" height="7" />
+                </svg>
+            </button>
+
+            <!-- Immersive full-screen card -->
+            <button
+                class="palette-btn"
+                on:click={enterCardFullscreen}
+                title="Tutto schermo"
+                data-tooltip="Tutto schermo"
+                aria-label="Tutto schermo"
+                disabled={items.length === 0}
+            >
+                <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    width="26"
+                    height="26"
+                >
+                    <polyline points="15 3 21 3 21 9" />
+                    <polyline points="9 21 3 21 3 15" />
+                    <line x1="21" y1="3" x2="14" y2="10" />
+                    <line x1="3" y1="21" x2="10" y2="14" />
                 </svg>
             </button>
         </div>
@@ -1713,7 +1798,26 @@
                 </div>
             </div>
         {/if}
-    </div>
+        </div>
+    {/if}
+
+    {#if cardFullscreen}
+        <CardFullscreen
+            item={cardMode === 1 ? displayItem : displayItemA}
+            accent={primaryColor}
+            pressed={cardMode === 1 ? isPressed : isPressedA}
+            {isTouchDevice}
+            on:pressstart={() => {
+                if (cardMode === 1) handlePressStart();
+                else handlePressStartA();
+            }}
+            on:pressend={() => {
+                if (cardMode === 1) handlePressEnd();
+                else handlePressEndA();
+            }}
+            on:exit={exitCardFullscreen}
+        />
+    {/if}
 
     {#if showSelector}
         <CardSelector
@@ -1863,6 +1967,14 @@
         transform: translateY(-2px);
         box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
         filter: brightness(1.08);
+    }
+    .palette-btn:disabled,
+    .palette-btn:disabled:hover {
+        opacity: 0.35;
+        cursor: default;
+        transform: none;
+        filter: none;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
     }
     /* Color picker popup */
     .color-picker-popup {
