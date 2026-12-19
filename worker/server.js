@@ -7,11 +7,15 @@
  * al CLI con spawn + array di argomenti (niente shell).
  *
  * Endpoint:
- *   GET  /health   stato del worker (pubblico, senza segreti)
- *   POST /upload   crea una card via prompt AI
+ *   GET  /health             stato del worker (pubblico, senza segreti)
+ *   POST /upload             crea una card via prompt AI (account del worker)
+ *   POST /app/cards          crea una card effects per l'utente del token
+ *   GET  /app/cards/<id>     stato di un job dell'app
+ *   GET  /app/quota          quota giornaliera dell'utente
  *
- * In modalità remote `category` accetta l'UUID oppure il nome della categoria:
- * il CLI risolve il nome sull'account connesso.
+ * `category` accetta l'UUID oppure il nome della categoria: il CLI risolve il
+ * nome sull'account connesso. Gli endpoint /app/* richiedono anche
+ * X-User-Access-Token e scrivono come quell'utente tramite RLS.
  *
  * Variabili d'ambiente principali:
  *   WORKER_TOKEN       obbligatorio, Bearer token per /upload
@@ -46,6 +50,22 @@ const PORT = Number(process.env.PORT || 8787);
 const TOKEN = process.env.WORKER_TOKEN || "";
 const CHILD_ENV = { ...process.env };
 delete CHILD_ENV.WORKER_TOKEN;
+// I job dell'app ricevono il token utente solo via env del processo figlio.
+// Non deve mai finire nei job admin o nei file persistiti.
+delete CHILD_ENV.SUPABASE_ACCESS_TOKEN;
+delete CHILD_ENV.SUPABASE_USER_ID;
+
+const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
+const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || "";
+const rawAppEffectSeconds = Number(process.env.APP_EFFECT_SECONDS || 5);
+const APP_EFFECT_SECONDS =
+  Number.isFinite(rawAppEffectSeconds) &&
+  rawAppEffectSeconds >= 0.5 &&
+  rawAppEffectSeconds <= 30
+    ? rawAppEffectSeconds
+    : 5;
+const APP_PROMPT_MAX = 450;
+const APP_NAME_MAX = 200;
 const JOB_TIMEOUT_MS = Number(process.env.JOB_TIMEOUT_MS || 10 * 60 * 1000);
 const MAX_QUEUE = Number(process.env.MAX_QUEUE || 2);
 // Card per batch e job in coda accettati da un batch. Il batch è fire-and-forget:
@@ -55,10 +75,11 @@ const MAX_BATCH_QUEUE = Number(process.env.MAX_BATCH_QUEUE || MAX_BATCH);
 const MAX_BODY_BYTES = Number(process.env.MAX_BODY_BYTES || 256 * 1024);
 const MAX_LOG_CHARS = Number(process.env.MAX_LOG_CHARS || 20_000);
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_IN_TEXT_RE =
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const JOB_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
-const LOCAL_CATEGORY_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
 if (!TOKEN) {
   console.error("[worker] WORKER_TOKEN mancante: il worker non può partire.");
@@ -77,6 +98,11 @@ const jobs = new Map();
 const batches = new Map();
 let queueDepth = 0;
 let queueTail = Promise.resolve();
+// Prenotazioni in memoria per non consumare quota se la coda si riempie
+// mentre verifichiamo utente/categoria, e per impedire due job app simultanei
+// dello stesso utente.
+let appQueueReservations = 0;
+const appPendingUsers = new Set();
 
 function send(res, status, body, extraHeaders = {}) {
   if (res.writableEnded) return;
@@ -96,6 +122,117 @@ function isAuthorized(req) {
   const expectedBuffer = Buffer.from(expected);
   if (actualBuffer.length !== expectedBuffer.length) return false;
   return timingSafeEqual(actualBuffer, expectedBuffer);
+}
+
+function readUserToken(req) {
+  const raw = req.headers["x-user-access-token"];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  const token = String(value || "")
+    .trim()
+    .replace(/^Bearer\s+/i, "");
+  if (!token) throw new HttpError(401, "Token utente mancante.");
+  if (token.length > 8192) throw new HttpError(400, "Token utente non valido.");
+  return token;
+}
+
+async function supabaseRequest(
+  path,
+  { token, method = "GET", body = null, timeoutMs = 15000 } = {},
+) {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    throw new HttpError(
+      503,
+      "SUPABASE_URL e SUPABASE_ANON_KEY devono essere configurati nel worker.",
+    );
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  let text;
+  try {
+    response = await fetch(`${SUPABASE_URL}${path}`, {
+      method,
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${token || SUPABASE_ANON_KEY}`,
+        ...(body !== null ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(body !== null ? { body: JSON.stringify(body) } : {}),
+      signal: controller.signal,
+    });
+    text = await response.text();
+  } catch (error) {
+    const message =
+      error?.name === "AbortError"
+        ? `timeout dopo ${timeoutMs / 1000}s`
+        : error?.message || String(error);
+    throw new HttpError(502, `Supabase non raggiungibile: ${message}`);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+
+  if (!response.ok) {
+    const reason =
+      (data && typeof data === "object"
+        ? data.message || data.error_description || data.error || data.hint
+        : null) ||
+      (typeof data === "string" ? data : "") ||
+      `HTTP ${response.status}`;
+    if (response.status === 401) {
+      throw new HttpError(401, "Sessione utente non valida o scaduta.");
+    }
+    if (response.status === 403) {
+      throw new HttpError(403, "Operazione non autorizzata per questo utente.");
+    }
+    throw new HttpError(502, `Supabase ${response.status}: ${reason}`);
+  }
+
+  return data;
+}
+
+async function verifyAppUser(token) {
+  const user = await supabaseRequest("/auth/v1/user", { token });
+  if (!user?.id) throw new HttpError(401, "Sessione utente non valida.");
+  return { id: user.id, email: user.email || null };
+}
+
+async function verifyUserCategory(token, categoryId) {
+  const data = await supabaseRequest(
+    `/rest/v1/user_categories?id=eq.${encodeURIComponent(categoryId)}&select=id,name`,
+    { token },
+  );
+  if (!Array.isArray(data) || data.length !== 1) {
+    throw new HttpError(404, "Categoria personale non trovata.");
+  }
+  return data[0];
+}
+
+async function reserveAppQuota(token, requestId) {
+  const quota = await supabaseRequest("/rest/v1/rpc/reserve_card_generation", {
+    token,
+    method: "POST",
+    body: { p_request_id: requestId },
+  });
+  if (!quota || typeof quota.allowed !== "boolean") {
+    throw new HttpError(502, "Risposta quota non valida da Supabase.");
+  }
+  return quota;
+}
+
+async function fetchAppQuota(token) {
+  return supabaseRequest("/rest/v1/rpc/get_card_generation_quota", {
+    token,
+    method: "POST",
+    body: {},
+  });
 }
 
 async function readJson(req) {
@@ -150,17 +287,6 @@ function parseInput(body) {
     { max: 1000 },
   );
 
-  const mode = (readString(body.mode, "mode", { max: 10 }) || "remote").toLowerCase();
-  if (!["remote", "local"].includes(mode)) {
-    throw new HttpError(400, 'mode deve essere "remote" o "local".');
-  }
-  if (mode === "local" && !LOCAL_CATEGORY_RE.test(category)) {
-    throw new HttpError(
-      400,
-      "In modalità local category deve essere un nome cartella sicuro (lettere, numeri, . _ -).",
-    );
-  }
-
   const audioMode = (
     readString(body.audioMode ?? body.audio_mode, "audioMode", { max: 20 }) || "voice"
   ).toLowerCase();
@@ -197,7 +323,6 @@ function parseInput(body) {
     nameProvided: Boolean(explicitName),
     category,
     additionalInfo,
-    mode,
     audioMode,
     seconds,
     requestId,
@@ -213,7 +338,6 @@ function buildArgs(input) {
     "add",
     `--prompt=${input.prompt}`,
     `--category=${input.category}`,
-    `--mode=${input.mode}`,
     `--audio-mode=${input.audioMode}`,
   ];
   if (input.nameProvided) args.push(`--name=${input.name}`);
@@ -234,7 +358,7 @@ function extractCardId(stdout) {
   return match ? match[0] : null;
 }
 
-function runCli(args) {
+function runCli(args, extraEnv = null) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
     let stdout = "";
@@ -246,7 +370,7 @@ function runCli(args) {
 
     const child = spawn(process.execPath, [SCRIPT, ...args], {
       cwd: APP_DIR,
-      env: CHILD_ENV,
+      env: extraEnv ? { ...CHILD_ENV, ...extraEnv } : CHILD_ENV,
       stdio: ["ignore", "pipe", "pipe"],
     });
 
@@ -381,6 +505,10 @@ function healthPayload() {
     queue: { depth: queueDepth, max: MAX_QUEUE, batchMax: MAX_BATCH },
     jobs: jobs.size,
     batches: batches.size,
+    app: {
+      enabled: Boolean(SUPABASE_URL && SUPABASE_ANON_KEY),
+      effectSeconds: APP_EFFECT_SECONDS,
+    },
     env: {
       supabaseUrl: Boolean(process.env.SUPABASE_URL),
       supabaseAnonKey: Boolean(process.env.SUPABASE_ANON_KEY),
@@ -399,13 +527,17 @@ function healthPayload() {
 function newJob(input) {
   return {
     requestId: input.requestId,
+    // I job dell'app sono associati all'utente verificato; il token resta
+    // soltanto nella closure del processo e non viene mai persistito.
+    userId: input.userId || null,
+    app: Boolean(input.app),
+    quota: input.quota || null,
     status: "queued",
     createdAt: new Date().toISOString(),
     input: {
       prompt: input.prompt,
       name: input.name,
       category: input.category,
-      mode: input.mode,
       audioMode: input.audioMode,
       seconds: input.seconds,
       additionalInfo: input.additionalInfo,
@@ -472,7 +604,10 @@ async function startJob(input, { queueCap = MAX_QUEUE } = {}) {
       console.error(`[worker] impossibile salvare il job ${job.requestId}: ${error.message}`);
     }
 
-    const run = await runCli(buildArgs(input));
+    const run = await runCli(
+      buildArgs(input),
+      input.app ? { SUPABASE_ACCESS_TOKEN: input.accessToken } : null,
+    );
     job.status = run.ok ? "succeeded" : "failed";
     job.finishedAt = new Date().toISOString();
     job.result = run;
@@ -490,6 +625,187 @@ async function startJob(input, { queueCap = MAX_QUEUE } = {}) {
   });
 
   return { job, promise };
+}
+
+function parseAppCardInput(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new HttpError(400, "Il body deve essere un oggetto JSON.");
+  }
+
+  const name = readString(body.name, "name", {
+    required: true,
+    max: APP_NAME_MAX,
+  });
+  const prompt = readString(body.prompt, "prompt", {
+    required: true,
+    max: APP_PROMPT_MAX,
+  });
+  const categoryId = readString(body.categoryId ?? body.category, "categoryId", {
+    required: true,
+    max: 36,
+  });
+  if (!UUID_RE.test(categoryId)) {
+    throw new HttpError(400, "categoryId deve essere un UUID.");
+  }
+
+  const rawRequestId = body.requestId ?? body.request_id;
+  const requestId =
+    rawRequestId === undefined || rawRequestId === null || rawRequestId === ""
+      ? randomUUID()
+      : String(rawRequestId).trim();
+  if (!JOB_ID_RE.test(requestId)) {
+    throw new HttpError(400, "requestId non valido.");
+  }
+
+  return { name, prompt, categoryId, requestId };
+}
+
+function appJobPayload(job, { duplicate = false } = {}) {
+  const status = job.status === "queued" ? "pending" : job.status;
+  return {
+    ok: job.status !== "failed",
+    requestId: job.requestId,
+    status,
+    ...(job.status === "succeeded" && job.result?.cardId
+      ? { cardId: job.result.cardId }
+      : {}),
+    ...(job.status === "failed"
+      ? { error: job.error || "Generazione non riuscita." }
+      : {}),
+    ...(job.quota ? { quota: job.quota } : {}),
+    ...(duplicate ? { duplicate: true } : {}),
+  };
+}
+
+function activeAppJobForUser(userId) {
+  for (const job of jobs.values()) {
+    if (job.app && job.userId === userId && isInFlight(job)) return job;
+  }
+  return null;
+}
+
+async function handleAppCreate(req, res) {
+  if (!isAuthorized(req)) {
+    throw new HttpError(401, "Token worker mancante o non valido.");
+  }
+  const token = readUserToken(req);
+  const user = await verifyAppUser(token);
+  const body = await readJson(req);
+  const appInput = parseAppCardInput(body);
+
+  // Stesso requestId: restituiamo lo stato esistente senza creare nulla.
+  const existing = jobs.get(appInput.requestId);
+  if (existing) {
+    if (!existing.app || existing.userId !== user.id) {
+      throw new HttpError(409, "requestId già utilizzato.");
+    }
+    const payload = appJobPayload(existing, { duplicate: true });
+    const httpStatus =
+      existing.status === "succeeded" || existing.status === "failed" ? 200 : 202;
+    return send(res, httpStatus, payload);
+  }
+
+  await verifyUserCategory(token, appInput.categoryId);
+
+  if (appPendingUsers.has(user.id) || activeAppJobForUser(user.id)) {
+    throw new HttpError(
+      429,
+      "Hai già una card in generazione. Attendi che finisca.",
+    );
+  }
+  if (queueDepth + appQueueReservations >= MAX_QUEUE) {
+    throw new HttpError(429, "Coda piena. Riprova tra poco.");
+  }
+
+  appPendingUsers.add(user.id);
+  appQueueReservations += 1;
+  try {
+    const quota = await reserveAppQuota(token, appInput.requestId);
+    if (!quota.allowed) {
+      if (quota.reason === "request_id_expired") {
+        return send(res, 409, {
+          ok: false,
+          error: "Richiesta non più valida. Avvia una nuova generazione.",
+          reason: quota.reason,
+        });
+      }
+      return send(res, 429, {
+        ok: false,
+        error: `Hai raggiunto il limite di ${quota.limit} card per oggi.`,
+        limit: quota.limit,
+        used: quota.used,
+        remaining: 0,
+        resetAt: quota.resetAt,
+      });
+    }
+
+    const input = {
+      ...appInput,
+      category: appInput.categoryId,
+      nameProvided: true,
+      additionalInfo: null,
+      audioMode: "effects",
+      seconds: APP_EFFECT_SECONDS,
+      retry: false,
+      app: true,
+      userId: user.id,
+      accessToken: token,
+      quota,
+    };
+
+    // Lo slot è già stato riservato in appQueueReservations: non ricontrolliamo
+    // MAX_QUEUE dopo aver consumato la quota.
+    const started = await startJob(input, { queueCap: Infinity });
+    if (started.cached) {
+      const current = jobs.get(input.requestId);
+      if (current) {
+        return send(
+          res,
+          current.status === "succeeded" || current.status === "failed" ? 200 : 202,
+          appJobPayload(current, { duplicate: true }),
+        );
+      }
+      return send(res, 502, { ok: false, error: "Job non disponibile." });
+    }
+
+    return send(res, 202, {
+      ok: true,
+      requestId: input.requestId,
+      status: "pending",
+      quota,
+    });
+  } finally {
+    appPendingUsers.delete(user.id);
+    appQueueReservations = Math.max(0, appQueueReservations - 1);
+  }
+}
+
+async function handleAppStatus(req, res, requestId) {
+  if (!isAuthorized(req)) {
+    throw new HttpError(401, "Token worker mancante o non valido.");
+  }
+  if (!JOB_ID_RE.test(requestId)) {
+    throw new HttpError(400, "requestId non valido.");
+  }
+
+  const token = readUserToken(req);
+  const user = await verifyAppUser(token);
+  const job = jobs.get(requestId);
+  if (!job || !job.app || job.userId !== user.id) {
+    throw new HttpError(404, "Job non trovato.");
+  }
+
+  return send(res, 200, appJobPayload(job));
+}
+
+async function handleAppQuota(req, res) {
+  if (!isAuthorized(req)) {
+    throw new HttpError(401, "Token worker mancante o non valido.");
+  }
+  const token = readUserToken(req);
+  await verifyAppUser(token);
+  const quota = await fetchAppQuota(token);
+  return send(res, 200, { ok: true, ...quota });
 }
 
 async function handleUpload(req, res) {
@@ -573,7 +889,6 @@ async function handleBatch(req, res) {
       inputs.push(
         parseInput({
           ...(payload && typeof payload === "object" ? payload : {}),
-          mode: "remote",
           requestId: `${batchId}-${index}`,
         }),
       );
@@ -687,12 +1002,30 @@ const server = http.createServer(async (req, res) => {
           "POST /upload",
           "POST /batch",
           "GET /batch/<batchId>",
+          "POST /app/cards",
+          "GET /app/cards/<requestId>",
+          "GET /app/quota",
         ],
       });
     }
 
     if (req.method === "POST" && url.pathname === "/upload") {
       return await handleUpload(req, res);
+    }
+
+    if (req.method === "POST" && url.pathname === "/app/cards") {
+      return await handleAppCreate(req, res);
+    }
+
+    if (req.method === "GET" && url.pathname === "/app/quota") {
+      return await handleAppQuota(req, res);
+    }
+
+    if (req.method === "GET" && url.pathname.startsWith("/app/cards/")) {
+      const requestId = decodeURIComponent(
+        url.pathname.slice("/app/cards/".length),
+      );
+      return await handleAppStatus(req, res, requestId);
     }
 
     if (req.method === "POST" && url.pathname === "/batch") {
@@ -735,7 +1068,12 @@ if (!checkFfmpeg()) {
 }
 if (!process.env.SUPABASE_URL || !process.env.SUPABASE_EMAIL || !process.env.SUPABASE_PASSWORD) {
   console.warn(
-    "[worker] SUPABASE_URL / SUPABASE_EMAIL / SUPABASE_PASSWORD non tutte impostate: gli upload remoti falliranno.",
+    "[worker] SUPABASE_URL / SUPABASE_EMAIL / SUPABASE_PASSWORD non tutte impostate: gli upload remoti admin falliranno.",
+  );
+}
+if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+  console.warn(
+    "[worker] SUPABASE_URL / SUPABASE_ANON_KEY mancanti: gli endpoint /app/* non funzioneranno.",
   );
 }
 

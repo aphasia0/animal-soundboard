@@ -6,6 +6,7 @@
   import AuthModal from "./AuthModal.svelte";
   import AddCategoryModal from "./AddCategoryModal.svelte";
   import AddCardModal from "./AddCardModal.svelte";
+  import AiCardModal from "./AiCardModal.svelte";
   import { initAuth, user } from "./authStore.js";
   import { getSupabase } from "./supabaseClient.js";
   import { cachedQuery, dbCacheKeys, invalidateDbCache } from "./dbCache.js";
@@ -59,6 +60,9 @@
   let showAddCategoryModal = false;
   let showAddCardModal = false;
   let addCardCategoryId = null;
+  let showAiCardModal = false;
+  let aiCardCategoryId = null;
+  let aiCardCategoryName = "";
 
   let currentUser;
   // Pool della categoria "Casuale": card pubbliche + card personali dell'utente.
@@ -472,6 +476,48 @@
       currentView = "userCategory";
     }, 0);
   }
+
+  function handleAiCard(e) {
+    if (!currentUser) {
+      handleShowAuth();
+      return;
+    }
+    const categoryId = e.detail?.categoryId || selectedUserCategory?.id;
+    if (!categoryId) return;
+    aiCardCategoryId = categoryId;
+    aiCardCategoryName =
+      selectedUserCategory?.id === categoryId
+        ? selectedUserCategory?.name || ""
+        : "";
+    showAiCardModal = true;
+    isModalOpen.set(true);
+  }
+
+  function closeAiCardModal() {
+    showAiCardModal = false;
+    isModalOpen.set(false);
+  }
+
+  function handleAiCardCreated(e) {
+    const { cardId, categoryId } = e.detail;
+    invalidateDbCache();
+    showAiCardModal = false;
+    isModalOpen.set(false);
+    fetchAllUserCards(currentUser, true);
+
+    const cat =
+      selectedUserCategory?.id === categoryId
+        ? selectedUserCategory
+        : { id: categoryId, name: aiCardCategoryName };
+    pendingItemId = cardId;
+    currentView = "";
+    setTimeout(() => {
+      selectedUserCategory = cat;
+      selectedCategory = "userCategory";
+      currentView = "userCategory";
+    }, 0);
+  }
+
   function handleCardEdited() {
     invalidateDbCache();
     // Re-fetch cards so the updated card data is shown
@@ -571,6 +617,7 @@
     initialItemId={pendingItemId}
     on:back={handleBack}
     on:addCard={handleAddCard}
+    on:aiCard={handleAiCard}
     on:deleteCard={handleDeleteCard}
     on:cardEdited={handleCardEdited}
     on:setNavMode={(e) =>
@@ -608,6 +655,15 @@
     categoryId={addCardCategoryId}
     on:close={() => { showAddCardModal = false; isModalOpen.set(false); }}
     on:saved={handleCardSaved}
+  />
+{/if}
+
+{#if showAiCardModal}
+  <AiCardModal
+    categoryId={aiCardCategoryId}
+    categoryName={aiCardCategoryName}
+    on:close={closeAiCardModal}
+    on:created={handleAiCardCreated}
   />
 {/if}
 

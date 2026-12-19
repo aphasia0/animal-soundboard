@@ -17,6 +17,9 @@ accesso a una shell.
 - `GET /health` mostra stato, versione di ffmpeg e presenza delle variabili
   d'ambiente, senza esporre i valori. La voce usa Google Cloud TTS
   (`GOOGLE_TTS_API_KEY`), gli effetti ElevenLabs.
+- Gli endpoint `/app/*` servono la feature dell'app: verificano il token
+  Supabase dell'utente, controllano che la categoria sia sua, applicano la
+  quota giornaliera e creano una sola card `effects` nella sua cartella.
 
 L'idempotenza copre i retry dello stesso `requestId`, ma il CLI non è
 transazionale: se il job muore dopo l'inserimento nel DB ma prima della
@@ -28,12 +31,13 @@ ed eventualmente elimina la card prima di riprovare.
 - È esposto solo il comando `cards add` (alias storico `upload`) da prompt. Il
   comando `cards video` non è disponibile: la codifica H.264 di un video è
   troppo pesante per un Pi 3.
-- `upload --mode remote` scrive nella tabella **`user_cards`** e usa i path
+- `upload` scrive nella tabella **`user_cards`** e usa i path
   `<user_id>/...` nel bucket. **Non crea contenuti pubblici** in
   `soundpad_public_cards` / `public/<card_uuid>/...`: per quello serve una
   variante con `service_role`, che non è inclusa qui.
-- Il CLI fa login con `SUPABASE_EMAIL` + `SUPABASE_PASSWORD`, non con
-  `service_role`.
+- Per `/upload` e `/batch` il CLI fa login con `SUPABASE_EMAIL` +
+  `SUPABASE_PASSWORD`, non con `service_role`. Gli endpoint `/app/*` usano
+  invece il token del singolo utente e le RLS.
 
 ## Avvio rapido
 
@@ -139,9 +143,8 @@ Campi:
 | Campo | Obbligatorio | Note |
 |---|---|---|
 | `prompt` | sì | Descrizione visiva per l'immagine; in `voice` è anche il testo pronunciato, ma solo se `name` non è indicato; in `effects` guida solo l'effetto. Per ElevenLabs il testo viene troncato a 450 caratteri sul confine di una parola; il prompt dell'immagine resta intero |
-| `category` | sì | UUID o nome della categoria in modalità `remote`; nome cartella in `local` |
+| `category` | sì | UUID o nome della categoria Supabase |
 | `name` | no | Etichetta della card e testo pronunciato in `voice` e `effects`; default: primi 35 caratteri del prompt |
-| `mode` | no | `remote` (default) o `local` |
 | `audioMode` | no | `voice` (default), `music`, `effects`; in `effects` il nome è letto da Google Cloud TTS e ElevenLabs genera solo l'effetto |
 | `seconds` | no | Solo `music` (1-600) ed `effects` (0,5-30, applicato al solo effetto); in `voice` la durata dipende dal testo e il campo viene ignorato |
 | `additionalInfo` | no | Dettagli extra **solo visivi**: viene accodato al prompt per l'immagine (e per musica/effetti), mai pronunciato |
@@ -260,6 +263,56 @@ sopravvive al riavvio del worker.
 > per 10-30 minuti e nel frattempo `/upload` risponde `429` appena la coda
 > supera `MAX_QUEUE`.
 
+## API app (utenti loggati)
+
+Questi endpoint non sono pensati per essere chiamati direttamente dal browser:
+richiedono sia il token del worker sia il token Supabase dell'utente. Il
+workflow `worker/n8n-app-workflow.json` fa da ingresso pubblico e inoltra
+entrambe le credenziali.
+
+| Endpoint | Header | Body / risposta |
+| --- | --- | --- |
+| `POST /app/cards` | `Authorization: Bearer <WORKER_TOKEN>` + `X-User-Access-Token: <jwt utente>` | `{name, prompt, categoryId, requestId}` → `202 {requestId, status: "pending", quota}` |
+| `GET /app/cards/<requestId>` | gli stessi | `{status: pending\|running\|succeeded\|failed, cardId?, error?, quota}` |
+| `GET /app/quota` | gli stessi | `{limit, used, remaining, resetAt}` |
+
+Regole applicate dal worker:
+
+- `name` e `prompt` obbligatori; prompt massimo 450 caratteri;
+- `categoryId` deve essere l'UUID di una categoria **dell'utente del token**;
+- la card è sempre `audioMode=effects`, con `APP_EFFECT_SECONDS` (default 5);
+- un solo job attivo per utente e coda globale limitata;
+- quota giornaliera letta da Supabase con `reserve_card_generation()`;
+- il token utente viene passato al CLI solo via env del processo figlio e non
+  viene mai scritto nei job su disco.
+
+Prima di usarla applica `supabase-card-generation-limits.sql` dal SQL Editor.
+Il limite normale è 5; per cambiarlo a un utente:
+
+```sql
+insert into public.card_generation_limits (user_id, daily_limit, note)
+select id, 20, 'Beta tester' from auth.users
+where email = 'persona@example.com'
+on conflict (user_id) do update
+set daily_limit = excluded.daily_limit,
+    note = excluded.note,
+    updated_at = now();
+```
+
+Eliminando la riga si torna a 5; `daily_limit = 0` blocca l'utente.
+
+### Workflow app in n8n
+
+Importa `worker/n8n-app-workflow.json`, verifica URL del worker e token nel
+nodo **Worker app API**, poi attiva il workflow. Il webhook pubblico è
+`POST /webhook/soundpad-card-app` e accetta `{action: "quota"}`,
+`{action: "create", ...}` e `{action: "status", requestId}` con
+l'header `Authorization: Bearer <jwt Supabase>`.
+
+Il workflow include anche un webhook `OPTIONS` per il preflight CORS. Se la
+tua versione di n8n non lo gestisce, abilita a livello di istanza
+`N8N_CORS_ENABLED=true` e `N8N_CORS_ALLOW_ORIGIN=https://soundpad.antoniogiordano.dev`.
+
 ## Uso da n8n
 
 Nel nodo **HTTP Request**:
@@ -368,6 +421,7 @@ anche vuoto: `$fromAI('name', '...', 'string', '')`.
 | `ELEVENLABS_API_KEY` | — | Audio `effects` |
 | `PORT` | `8787` | Porta interna |
 | `MAX_QUEUE` | `2` | Job in coda + in esecuzione per `/upload` |
+| `APP_EFFECT_SECONDS` | `5` | Durata dell'effetto per le card create da `/app/cards` |
 | `MAX_BATCH` | `20` | Card massime per `POST /batch` |
 | `MAX_BATCH_QUEUE` | `= MAX_BATCH` | Job totali in coda accettati da un batch |
 | `JOB_TIMEOUT_MS` | `600000` | Timeout per job |

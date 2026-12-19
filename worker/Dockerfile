@@ -32,8 +32,8 @@ COPY scripts/package.json ./scripts/package.json
 COPY scripts/upload-card.js ./scripts/upload-card.js
 COPY worker/server.js ./worker/server.js
 
-# public/ serve solo alla modalità local del CLI; /data conserva lo stato dei job.
-RUN mkdir -p /app/public/sounds /data/jobs \
+# /data conserva lo stato dei job.
+RUN mkdir -p /data/jobs \
     && chown -R node:node /app /data
 
 USER node

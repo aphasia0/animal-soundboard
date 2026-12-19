@@ -52,6 +52,7 @@ export default {
 			__SUPABASE_URL__: JSON.stringify(process.env.SUPABASE_URL || ''),
 			__SUPABASE_ANON_KEY__: JSON.stringify(process.env.SUPABASE_ANON_KEY || ''),
 			__TTS_URL__: JSON.stringify(process.env.TTS_URL || ''),
+			__CARD_API_URL__: JSON.stringify(process.env.CARD_API_URL || ''),
 			__DOMAIN__: JSON.stringify(process.env.DOMAIN || ''),
 			__BUILD_TIME__: JSON.stringify(new Date().toISOString()),
 			'process.env.COMMIT_REF || ""': JSON.stringify(process.env.COMMIT_REF || '')

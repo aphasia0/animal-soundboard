@@ -144,12 +144,19 @@ Open [http://localhost:8080](http://localhost:8080) in your browser.
 
 ### Environment Variables (Optional)
 
-For cloud features, create a `.env` file:
+For cloud features, create a `.env` file (the names are injected by Rollup,
+not Vite):
 
 ```env
-VITE_SUPABASE_URL=your_supabase_url
-VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+SUPABASE_URL=your_supabase_url
+SUPABASE_ANON_KEY=your_supabase_anon_key
+TTS_URL=https://tts.antoniogiordano.dev
+CARD_API_URL=https://n8n.example.com/webhook/soundpad-card-app
+DOMAIN=.antoniogiordano.dev
 ```
+
+`CARD_API_URL` is the public n8n webhook used by the logged-in “Crea con AI”
+feature. It is not a secret; the worker token and the AI keys stay server-side.
 
 ## 🎮 How to Use
 
@@ -174,6 +181,8 @@ VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
 3. Click **"Aggiungi Scheda"** to add cards with:
    - Image upload (auto-compressed)
    - Sound recording via microphone
+   - **"Crea con AI"**: one card with a generated image, the name read by
+     Google TTS and a 5-second ElevenLabs sound effect
 4. Your custom content syncs to the cloud
 
 ## 🏗️ Project Structure
@@ -301,21 +310,16 @@ SUPABASE_PASSWORD=*** node scripts/upload-card.js cards move \
 SUPABASE_PASSWORD=*** node scripts/upload-card.js cards move \
   --id <uuid_card> --to <uuid_categoria>
 
-# Rilascio locale passando direttamente il video (mp4, webm, mov…):
+# Caricamento su Supabase da video (mp4, webm, mov…):
 # senza --image viene estratto il fotogramma centrale, quadrato 1024x1024
-node scripts/upload-card.js cards add --mode local \
-  --input video.mp4 --start 12 --end 27 \
-  --name "Nome Card" --category animals
-
-# Rilascio su Supabase (--category = UUID o nome di user_categories)
-SUPABASE_PASSWORD=*** node scripts/upload-card.js cards add --mode remote \
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards add \
   --input video.mp4 --start 12 --end 27 \
   --name "Nome Card" --category <uuid_o_nome_categoria>
 
 # Puoi sempre passare un'immagine già pronta
-node scripts/upload-card.js cards add --mode local \
+SUPABASE_PASSWORD=*** node scripts/upload-card.js cards add \
   --input video.mp4 --start 12 --end 27 \
-  --image frame.jpg --name "Nome Card" --category animals
+  --image frame.jpg --name "Nome Card" --category <uuid_o_nome_categoria>
 ```
 
 Quando la card nasce da un prompt, il testo pronunciato in modalità `voice` è
@@ -441,7 +445,7 @@ Per compatibilità restano disponibili anche i comandi storici (`upload`,
 senza comando valgono come `cards add`:
 
 ```bash
-node scripts/upload-card.js --mode local --input ... --name ... --category ...
+node scripts/upload-card.js --input ... --name ... --category ...
 ```
 
 #### Creare ed eliminare contenuti pubblici

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * upload-card.js — CLI per gestire e creare card su Supabase o in locale
+ * upload-card.js — CLI per gestire e creare card su Supabase
  * con supporto alla generazione AI via prompt (Nano Banana / Google TTS) o da video.
  *
  * Comandi:
@@ -91,8 +91,6 @@ function selectedCategoryRef(flags) {
   return flagValue(flags, "category") || process.env.CAT || null;
 }
 
-const PUBLIC_DIR = join(__dirname, "..", "public");
-
 // ── Config Supabase ───────────────────────────────────────────────────────────
 const SUPABASE_URL = process.env.SUPABASE_URL || "https://lkvurqiojgabbztkfjeo.supabase.co";
 const SUPABASE_ANON_KEY =
@@ -100,6 +98,9 @@ const SUPABASE_ANON_KEY =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxrdnVycWlvamdhYmJ6dGtmamVvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTg5NzQyOTYsImV4cCI6MjA3NDU1MDI5Nn0.kI3-oq8WDi7WknWrPLejeLetmnXo0G-TMmKT3cDY-OE";
 const EMAIL = process.env.SUPABASE_EMAIL;
 const PASSWORD = process.env.SUPABASE_PASSWORD;
+// Token di un singolo utente, iniettato dal worker per i job dell'app.
+// Non viene mai scritto su disco né passato come argomento del processo.
+const ACCESS_TOKEN = cleanCredential(process.env.SUPABASE_ACCESS_TOKEN);
 // Solo per creare/eliminare contenuti pubblici: non va mai nel build frontend.
 const SERVICE_ROLE_KEY = cleanCredential(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
@@ -303,7 +304,6 @@ function parseUploadArgs(flags) {
 
   const rawName = flagValue(flags, "name");
   const name = rawName || (prompt ? prompt.slice(0, 35).trim() : null);
-  const key = flagValue(flags, "key") || (name ? slugify(name) : null);
 
   const basePrompt = prompt || name;
   const fullPrompt = basePrompt
@@ -353,7 +353,6 @@ function parseUploadArgs(flags) {
   );
 
   return {
-    mode: flagValue(flags, "mode") || "remote", // 'local' | 'remote'
     public: Boolean(flags.public),
     prompt,
     additionalInfo,
@@ -376,7 +375,6 @@ function parseUploadArgs(flags) {
     // Testo pronunciato in modalità voice: il nome esplicito della card se c'è,
     // altrimenti il prompt (comportamento storico per le chiamate senza --name).
     speechText: rawName || prompt || name,
-    key,
     category: selectedCategoryRef(flags),
   };
 }
@@ -1083,6 +1081,29 @@ async function login() {
 }
 
 async function connect() {
+  // Modalità usata dal worker per i job dell'app: il token è già stato
+  // verificato dal worker, ma lo riverifichiamo qui prima di spendere crediti
+  // AI e ricaviamo l'user id direttamente da Supabase.
+  if (ACCESS_TOKEN) {
+    console.error("Verifica del token utente Supabase...");
+    try {
+      const data = await request(`${SUPABASE_URL}/auth/v1/user`, {
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${ACCESS_TOKEN}`,
+        },
+      });
+      if (!data?.id) throw new Error("risposta senza user id");
+      console.error(`Token valido. User ID: ${data.id}`);
+      return { token: ACCESS_TOKEN, userId: data.id };
+    } catch (err) {
+      if (err instanceof HttpError) {
+        throw new Error(`Token utente non valido o scaduto: ${err.reason()}`);
+      }
+      throw err;
+    }
+  }
+
   if (!EMAIL) {
     throw new Error(
       "Imposta la variabile d'ambiente SUPABASE_EMAIL (email dell'account Supabase)."
@@ -1519,24 +1540,6 @@ function resolveCategory(categories, ref, flagName) {
   );
 }
 
-// ── Modalità locale ───────────────────────────────────────────────────────────
-async function runLocal({ audioWebm, imagePath, name, key, category }) {
-  const soundDest = join(PUBLIC_DIR, "sounds", `${key}.webm`);
-  copyFileSync(audioWebm, soundDest);
-  console.log(`Audio salvato: ${soundDest}`);
-
-  const imgExt = extname(imagePath).replace(".", "").toLowerCase() || "jpg";
-  const categoryDir = join(PUBLIC_DIR, category);
-  if (!existsSync(categoryDir)) mkdirSync(categoryDir, { recursive: true });
-  const imgDest = join(categoryDir, `${key}.${imgExt}`);
-  copyFileSync(imagePath, imgDest);
-  console.log(`Immagine salvata: ${imgDest}`);
-
-  console.log(`\nFatto (locale)!`);
-  console.log(`Aggiungi manualmente in src/${category}.js:`);
-  console.log(`  { id: <N>, key: '${key}', image: '/${category}/${key}.${imgExt}', sound: '/sounds/${key}.webm' }`);
-}
-
 // ── Modalità remota ───────────────────────────────────────────────────────────
 async function runRemote({ audioWebm, imagePath, name, category }, connection = null) {
   const ts = Date.now();
@@ -1641,20 +1644,26 @@ async function runRemotePublic({ audioWebm, imagePath, name, category }) {
 // ── Comando: cards add ────────────────────────────────────────────────────────
 async function runUpload(flags) {
   const args = parseUploadArgs(flags);
-  let { mode, public: publicTarget, prompt, fullPrompt, additionalInfo, audioMode, musicModel, seconds, geminiApiKey, ttsApiKey, ttsVoice, ttsLanguage, ttsPitch, ttsSpeakingRate, elevenLabsApiKey, input, start, end, image, name, key, category, speechText } = args;
+  let { public: publicTarget, prompt, fullPrompt, additionalInfo, audioMode, musicModel, seconds, geminiApiKey, ttsApiKey, ttsVoice, ttsLanguage, ttsPitch, ttsSpeakingRate, elevenLabsApiKey, input, start, end, image, name, category, speechText } = args;
 
-  if (publicTarget && mode !== "remote") {
-    throw new Error("--public richiede --mode remote (i contenuti pubblici stanno su Supabase).");
+  // La modalità locale è stata rimossa: la CLI lavora solo su Supabase.
+  if (flags.mode !== undefined) {
+    throw new Error(
+      "L'opzione --mode è stata rimossa: cards add lavora solo su Supabase."
+    );
+  }
+  if (flags.key !== undefined) {
+    throw new Error(
+      "L'opzione --key è stata rimossa insieme alla modalità locale."
+    );
   }
 
   logParams("📋 Parametri upload:", {
-    mode,
     public: publicTarget,
     prompt,
     additionalInfo,
     fullPrompt,
     name,
-    key,
     category,
     audioMode,
     musicModel,
@@ -1678,7 +1687,7 @@ async function runUpload(flags) {
   // Risolve il nome prima di generare audio/immagine: un refuso non deve
   // consumare chiamate AI. La connessione viene riusata da runRemote.
   let remoteConnection = null;
-  if (mode === "remote" && category && (publicTarget || !UUID_RE.test(category))) {
+  if (category && (publicTarget || !UUID_RE.test(category))) {
     if (publicTarget) {
       const categories = await fetchPublicCategories();
       const resolved = resolveCategory(categories, category, "--category");
@@ -1694,6 +1703,21 @@ async function runUpload(flags) {
       console.log(`Categoria "${resolved.name}" → ${resolved.id}`);
     }
   }
+  // Con un token utente verifichiamo sessione e proprietà della categoria
+  // PRIMA delle chiamate AI: un token scaduto o un UUID altrui non devono
+  // consumare crediti.
+  if (!publicTarget && ACCESS_TOKEN && category) {
+    if (!remoteConnection) remoteConnection = await connect();
+    const categories = await fetchCategories(remoteConnection.token);
+    const owned = categories.find((entry) => entry.id === category);
+    if (!owned) {
+      throw new Error(
+        `Categoria ${category} non trovata tra le categorie dell'utente del token.`
+      );
+    }
+    console.log(`Categoria verificata per l'utente: "${owned.name}" (${owned.id})`);
+  }
+
   if (publicTarget) {
     // Fallisce prima di generare audio/immagine se manca la service_role.
     requireServiceRole();
@@ -1811,7 +1835,7 @@ async function runUpload(flags) {
             '    --prompt "Un leone ruggente nella savana" \\\n' +
             "    --category <uuid_categoria|nome> [--audio-mode voice|music|effects] [--name \"Leone\"]\n\n" +
             "  # DA VIDEO/FILE:\n" +
-            "  node upload-card.js cards add --mode local|remote \\\n" +
+            "  node upload-card.js cards add \\\n" +
             "    --input video.mp4 --start 0 --end 15 \\\n" +
             '    [--image frame.jpg] --name "Leone" --category <categoria_id>'
         );
@@ -1838,16 +1862,10 @@ async function runUpload(flags) {
       args.audioWebm = tempWebmAudio;
     }
 
-    if (mode === "local") {
-      await runLocal(args);
-    } else if (mode === "remote") {
-      if (publicTarget) {
-        await runRemotePublic(args);
-      } else {
-        await runRemote(args, remoteConnection);
-      }
+    if (publicTarget) {
+      await runRemotePublic(args);
     } else {
-      throw new Error(`--mode non valido: ${mode} (usa "local" o "remote")`);
+      await runRemote(args, remoteConnection);
     }
   } finally {
     if (tempWebmAudio) {
@@ -3597,23 +3615,17 @@ ESEMPI PER OGNI COMANDO
     --seconds 8 \\
     --category <uuid_categoria|nome>
 
-  # D) Da PROMPT in LOCALE (salva gli asset in public/):
-  GEMINI_API_KEY=*** node upload-card.js cards add \\
-    --prompt "Un albero fiorito" \\
-    --category animals \\
-    --mode local
-
-  # E) Da FILE VIDEO (estrae traccia audio WebM + fotogramma centrale):
+  # D) Da FILE VIDEO (estrae traccia audio WebM + fotogramma centrale):
   SUPABASE_PASSWORD=*** node upload-card.js cards add \\
     --input video.mp4 --start 10 --end 25 \\
     --name "Leone" --category <uuid_categoria|nome>
 
-  # F) Da FILE AUDIO e IMMAGINE già pronti:
+  # E) Da FILE AUDIO e IMMAGINE già pronti:
   SUPABASE_PASSWORD=*** node upload-card.js cards add \\
     --input audio.m4a --start 0 --end 15 \\
     --image foto.jpg --name "Leone" --category <uuid_categoria|nome>
 
-  # G) Card pubblica in una categoria pubblica (service role):
+  # F) Card pubblica in una categoria pubblica (service role):
   GEMINI_API_KEY=*** SUPABASE_SERVICE_ROLE_KEY=*** node upload-card.js cards add --public \\
     --name "Fragola" --prompt "una fragola matura su un tavolo bianco" \\
     --category frutta
@@ -3711,8 +3723,7 @@ Flag cards add:
   --speaking-rate <n>       Velocità Google TTS (0.25..4) [default: casuale 0.92..1.08]
   --elevenlabs-key <key>    Chiave ElevenLabs (o ELEVENLABS_API_KEY / ELEVENLABS_TOKEN)
   --name <nome>             Nome della card (default: testo del prompt)
-  --category <uuid|nome>    UUID (per remoto) o cartella public/ (per locale) [default: CAT]
-  --mode remote|local       remote (upload Supabase) o local (salva in public/)
+  --category <uuid|nome>    UUID o nome della categoria Supabase [default: CAT]
   --public                  Crea nella tabella pubblica con SUPABASE_SERVICE_ROLE_KEY
 
 Log diagnostici:

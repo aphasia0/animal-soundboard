@@ -15,6 +15,7 @@ scripts/node_modules/
 # Workflow n8n con il WORKER_TOKEN in chiaro
 /worker/n8n-mcp-workflow.json
 /worker/n8n-worker-upload.json
+/worker/n8n-app-workflow.json
 
 .DS_Store
 

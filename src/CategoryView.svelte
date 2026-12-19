@@ -245,6 +245,11 @@
         dispatch("addCard", categoryId);
     }
 
+    function createAiCard() {
+        triggerVibration(40);
+        dispatch("aiCard", { categoryId });
+    }
+
     let showSelector = false;
     let selectorSlot = null; // null = single mode, 'A' or 'B' for dual mode
     let showColorPicker = false;
@@ -1556,6 +1561,20 @@
                         on:click={() => { closeAllOverlays(); }}
                     ></div>
                     <div class="fab-dial">
+                        {#if currentUser}
+                            <!-- AI: una sola card effects nella categoria corrente -->
+                            <button
+                                class="fab-action fab-ai"
+                                title="Crea con AI"
+                                data-tooltip="Crea con AI"
+                                on:click={() => {
+                                    closeAllOverlays();
+                                    createAiCard();
+                                }}
+                            >
+                                <span aria-hidden="true">✨</span>
+                            </button>
+                        {/if}
                         <!-- Add -->
                         <button
                             class="fab-action fab-add"
@@ -1675,9 +1694,16 @@
                 <div class="emoji-big">📭</div>
                 <p>Nessuna card ancora</p>
                 {#if isUserCategory}
-                    <button class="add-first-btn" on:click={addCard}
-                        >＋ Aggiungi la prima card</button
-                    >
+                    <div class="empty-actions">
+                        {#if currentUser}
+                            <button class="add-first-btn ai" on:click={createAiCard}
+                                >✨ Crea con AI</button
+                            >
+                        {/if}
+                        <button class="add-first-btn" on:click={addCard}
+                            >＋ Aggiungi manualmente</button
+                        >
+                    </div>
                 {/if}
             </div>
         {:else if cardMode === 1}
@@ -2264,6 +2290,11 @@
         background: #4ade80;
         color: white;
     }
+    .fab-ai {
+        background: #764ba2;
+        color: white;
+        font-size: 1.35rem;
+    }
     .fab-delete {
         background: #ef4444;
         color: white;
@@ -2456,6 +2487,12 @@
     .emoji-big {
         font-size: 5rem;
     }
+    .empty-actions {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.75rem;
+    }
     .add-first-btn {
         padding: 1rem 2rem;
         background: #4ade80;
@@ -2466,6 +2503,9 @@
         font-weight: bold;
         cursor: pointer;
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+    }
+    .add-first-btn.ai {
+        background: #764ba2;
     }
     .overlay {
         position: fixed;

@@ -15,7 +15,6 @@ services:
       - "${WORKER_PORT:-8787}:8787"
     volumes:
       - worker-data:/data
-      - worker-public:/app/public
       - worker-tmp:/tmp
     security_opt:
       - no-new-privileges:true
@@ -38,5 +37,4 @@ services:
 
 volumes:
   worker-data:
-  worker-public:
   worker-tmp:
